@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from "react";
-import { QrCode, Download, Maximize2, BedDouble, Search, X } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { QrCode, Download, Maximize2, BedDouble, Search, X, ChevronDown, Check } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { showAppToast } from "./SuccessToast";
 
@@ -223,12 +223,37 @@ export const HabitacionesQrModal: React.FC<HabitacionesQrModalProps> = ({
 }) => {
   const [selectedFloor, setSelectedFloor] = useState<number | "ALL">("ALL");
   const [searchRoom, setSearchRoom] = useState("");
+  const [isFloorDropdownOpen, setIsFloorDropdownOpen] = useState(false);
+  const floorDropdownRef = useRef<HTMLDivElement>(null);
   const [zoomedItem, setZoomedItem] = useState<{
     qrValue: string;
     habitacion: string;
     piso: number;
     codigo: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setIsFloorDropdownOpen(false);
+      return;
+    }
+    const handleClickOutside = (event: MouseEvent) => {
+      if (floorDropdownRef.current && !floorDropdownRef.current.contains(event.target as Node)) {
+        setIsFloorDropdownOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsFloorDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isOpen]);
 
   const visibleRooms = useMemo(() => {
     const q = searchRoom.trim().toUpperCase();
@@ -327,7 +352,7 @@ export const HabitacionesQrModal: React.FC<HabitacionesQrModalProps> = ({
         </div>
 
         {/* Filters bar */}
-        <div className="px-4 sm:px-6 py-3 border-b border-gray-300 bg-[#dde5ed]/80 flex flex-col gap-2.5 shrink-0">
+        <div className="px-4 sm:px-6 py-3 border-b border-gray-300 bg-[#dde5ed]/80 shrink-0">
           <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
             <div className="relative flex-1 max-w-xs">
               <Search className="w-4 h-4 text-gray-600 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -339,42 +364,119 @@ export const HabitacionesQrModal: React.FC<HabitacionesQrModalProps> = ({
                 className="w-full bg-white border border-gray-400 rounded-xl pl-9 pr-3 py-2 text-xs font-bold text-gray-900 placeholder-gray-500 focus:outline-none focus:border-black"
               />
             </div>
+
+            {/* Floor Dropdown Selector */}
+            <div className="relative" ref={floorDropdownRef}>
+              {(() => {
+                const activeStyle = selectedFloor !== "ALL" ? getFloorColorStyle(selectedFloor) : null;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setIsFloorDropdownOpen((prev) => !prev)}
+                    aria-expanded={isFloorDropdownOpen}
+                    aria-haspopup="listbox"
+                    className={`inline-flex items-center justify-between gap-2.5 min-w-[165px] px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wide transition-all cursor-pointer shadow-xs ${
+                      activeStyle
+                        ? `${activeStyle.badge} border-2`
+                        : "bg-white text-gray-900 border border-gray-400 hover:border-black"
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      {activeStyle ? (
+                        <>
+                          <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${activeStyle.dot}`} />
+                          <BedDouble className={`w-4 h-4 shrink-0 ${activeStyle.icon}`} />
+                          <span>Piso {selectedFloor}</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="w-2.5 h-2.5 rounded-full shrink-0 bg-black" />
+                          <BedDouble className="w-4 h-4 shrink-0 text-gray-800" />
+                          <span>Todos</span>
+                        </>
+                      )}
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 shrink-0 transition-transform duration-150 ${
+                        isFloorDropdownOpen ? "rotate-180" : ""
+                      } ${activeStyle ? activeStyle.icon : "text-gray-700"}`}
+                    />
+                  </button>
+                );
+              })()}
+
+              {isFloorDropdownOpen && (
+                <div
+                  role="listbox"
+                  className="absolute left-0 mt-1.5 w-52 max-h-72 overflow-y-auto bg-white border border-gray-300 rounded-xl shadow-2xl z-30 py-1.5 custom-scrollbar animate-in fade-in zoom-in-95 duration-100"
+                >
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={selectedFloor === "ALL"}
+                    onClick={() => {
+                      setSelectedFloor("ALL");
+                      setIsFloorDropdownOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2 text-xs font-black uppercase tracking-wide transition-colors cursor-pointer ${
+                      selectedFloor === "ALL"
+                        ? "bg-black text-white"
+                        : "text-gray-800 hover:bg-gray-100"
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <span
+                        className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                          selectedFloor === "ALL" ? "bg-white" : "bg-black"
+                        }`}
+                      />
+                      <BedDouble
+                        className={`w-4 h-4 shrink-0 ${
+                          selectedFloor === "ALL" ? "text-white" : "text-gray-700"
+                        }`}
+                      />
+                      <span>Todos</span>
+                    </span>
+                    {selectedFloor === "ALL" && <Check className="w-3.5 h-3.5 shrink-0 text-white" />}
+                  </button>
+
+                  <div className="my-1 border-t border-gray-200" />
+
+                  {HABITACION_FLOORS.map((piso) => {
+                    const floorStyle = getFloorColorStyle(piso);
+                    const isSelected = selectedFloor === piso;
+                    return (
+                      <button
+                        key={piso}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        onClick={() => {
+                          setSelectedFloor(piso);
+                          setIsFloorDropdownOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between px-3 py-2 text-xs font-black uppercase tracking-wide transition-colors cursor-pointer ${
+                          isSelected
+                            ? `${floorStyle.badge} border-l-4`
+                            : "text-gray-800 hover:bg-gray-100"
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${floorStyle.dot}`} />
+                          <BedDouble className={`w-4 h-4 shrink-0 ${floorStyle.icon}`} />
+                          <span>Piso {piso}</span>
+                        </span>
+                        {isSelected && <Check className={`w-3.5 h-3.5 shrink-0 ${floorStyle.icon}`} />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
             <div className="text-[11px] font-black text-gray-700 uppercase tracking-wider sm:ml-auto">
               Mostrando {visibleRooms.length} de {HABITACION_ROOMS.length} QR
             </div>
-          </div>
-
-          {/* Floor Selector with color indicators */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setSelectedFloor("ALL")}
-              className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wide transition-all cursor-pointer border ${
-                selectedFloor === "ALL"
-                  ? "bg-black text-white border-black shadow-xs"
-                  : "bg-white text-gray-800 border-gray-300 hover:bg-gray-200"
-              }`}
-            >
-              Todos
-            </button>
-            {HABITACION_FLOORS.map((piso) => {
-              const floorStyle = getFloorColorStyle(piso);
-              return (
-                <button
-                  key={piso}
-                  type="button"
-                  onClick={() => setSelectedFloor(piso)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wide transition-all cursor-pointer border ${
-                    selectedFloor === piso
-                      ? "bg-black text-white border-black shadow-xs"
-                      : "bg-white text-gray-800 border-gray-300 hover:bg-gray-200"
-                  }`}
-                >
-                  <span className={`w-2 h-2 rounded-full shrink-0 ${floorStyle.dot}`} />
-                  <span>Piso {piso}</span>
-                </button>
-              );
-            })}
           </div>
         </div>
 
