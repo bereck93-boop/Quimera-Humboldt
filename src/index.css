@@ -1,0 +1,62 @@
+@import "tailwindcss";
+
+/* Desactivar cualquier subrayado ortográfico o decorativo en inputs y placeholders */
+input, textarea {
+  text-decoration: none !important;
+  text-decoration-line: none !important;
+}
+
+/* Todas las barras de llenado procesan y muestran en mayúsculas automáticamente */
+input:not([type="password"]):not([type="file"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not([type="number"]):not([type="date"]):not([type="time"]):not([type="month"]),
+textarea {
+  text-transform: uppercase;
+}
+
+/* Color de texto y profundidad de negro uniforme para todos los textos que se ingresan mediante escritura */
+input:not([type="password"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="file"]):not([type="color"]):not([type="range"]):not(.text-white),
+textarea:not(.text-white),
+select:not(.text-white) {
+  color: #1e293b !important; /* Tono pizarra/charcoal suave equilibrado (slate-800) */
+  font-weight: 600 !important; /* Profundidad equilibrada nítida y legible (semi-bold) */
+}
+
+input:not([type="password"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="file"]):not([type="color"]):not([type="range"]):not(.text-white):focus,
+textarea:not(.text-white):focus,
+select:not(.text-white):focus {
+  color: #1e293b !important;
+  font-weight: 600 !important;
+}
+
+/* Las guías/placeholders se muestran en minúsculas en toda la aplicación, sin subrayados */
+input::placeholder,
+textarea::placeholder {
+  text-transform: lowercase !important;
+  text-decoration: none !important;
+  text-decoration-line: none !important;
+  font-weight: 500 !important;
+  font-style: normal !important;
+  font-family: inherit !important;
+  color: #64748b !important;
+  opacity: 1 !important;
+}
+
+/* Visor del Escáner Universal y Escáner de Recorridos adaptado a orientación vertical y horizontal */
+#universal-qr-reader-container > div,
+#recorridos-qr-scanner-container > div {
+  width: 100% !important;
+  height: 100% !important;
+  border: none !important;
+}
+
+#universal-qr-reader-container video,
+#recorridos-qr-scanner-container video {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  display: block !important;
+}
+
+#universal-qr-reader-container #qr-shaded-region,
+#recorridos-qr-scanner-container #qr-shaded-region {
+  display: none !important;
+}

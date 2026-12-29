@@ -1,0 +1,11 @@
+{
+  "name": "Control de Acceso",
+  "description": "Sistema integral de control de acceso y seguridad para Colaboradores, Contratistas, Extras, Toyota, Vird Card, Planta Eléctrica, Gestión de Materiales, Gasolina, Gasoil, Radios, Candados, Residual y Master.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
