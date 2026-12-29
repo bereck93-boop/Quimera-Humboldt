@@ -57,17 +57,17 @@ export const AppAccessGate: React.FC<AppAccessGateProps> = ({
 
   return (
     <div className="min-h-screen w-full bg-black flex items-center justify-center p-4 antialiased font-sans">
-      <div className="w-full max-w-md bg-[#101116] border-2 border-red-600 rounded-2xl p-7 sm:p-8 shadow-[0_0_40px_rgba(220,38,38,0.18)] space-y-6 text-white animate-in fade-in zoom-in-95 duration-200">
+      <div className="w-full max-w-md bg-[#101116] border-2 border-white rounded-2xl p-7 sm:p-8 shadow-[0_0_35px_rgba(255,255,255,0.1)] space-y-6 text-white animate-in fade-in zoom-in-95 duration-200">
         {/* Title with two red chimera icons at the start and end */}
         <div className="space-y-2 text-center">
           <div className="flex items-center justify-center gap-3">
-            <div className="w-12 h-12 bg-[#171216] border border-red-600/60 rounded-2xl flex items-center justify-center text-red-600 shrink-0 shadow-xs">
+            <div className="w-12 h-12 bg-[#18191e] border border-[#2b2d38] rounded-2xl flex items-center justify-center text-red-600 shrink-0 shadow-xs">
               <ChimeraIcon className="w-8 h-8 text-red-600" />
             </div>
             <h1 className="text-xl sm:text-2xl font-black tracking-wide text-white uppercase leading-tight">
               SISTEMA QUIMERA
             </h1>
-            <div className="w-12 h-12 bg-[#171216] border border-red-600/60 rounded-2xl flex items-center justify-center text-red-600 shrink-0 shadow-xs">
+            <div className="w-12 h-12 bg-[#18191e] border border-[#2b2d38] rounded-2xl flex items-center justify-center text-red-600 shrink-0 shadow-xs">
               <ChimeraIcon className="w-8 h-8 text-red-600" flipped />
             </div>
           </div>
@@ -94,7 +94,7 @@ export const AppAccessGate: React.FC<AppAccessGateProps> = ({
                 className={`w-full bg-[#090a0d] border ${
                   error
                     ? "border-red-500 ring-1 ring-red-500"
-                    : "border-[#323642] focus:border-red-600 focus:ring-1 focus:ring-red-600"
+                    : "border-[#323642] focus:border-white focus:ring-1 focus:ring-white"
                 } rounded-xl pl-4 pr-11 py-2.5 text-sm text-white placeholder-gray-500 outline-none transition-all font-mono tracking-wider`}
               />
               <button
@@ -122,7 +122,7 @@ export const AppAccessGate: React.FC<AppAccessGateProps> = ({
           <button
             type="submit"
             disabled={!password.trim()}
-            className="w-full flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#1c1d22] hover:bg-[#252830] text-white border border-red-600/50 font-bold text-sm cursor-pointer disabled:opacity-40 disabled:pointer-events-none transition-all shadow-sm"
+            className="w-full flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#1c1d22] hover:bg-[#252830] text-white border border-[#2b2d35] font-bold text-sm cursor-pointer disabled:opacity-40 disabled:pointer-events-none transition-all shadow-sm"
           >
             <Check className="w-4 h-4 text-green-500 stroke-[2.5]" />
             <span>Ingresar</span>
