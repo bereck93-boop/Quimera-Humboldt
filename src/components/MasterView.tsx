@@ -15,6 +15,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
 }) => {
   const [formData, setFormData] = useState<MasterConfig>({
     claveMaster: "VALQUIRIA",
+    claveAccesoApp: config.claveAccesoApp || "CECOM",
     claveBorrarDatos: config.claveBorrarDatos || "VALQUIRIA",
     claveDescargarDatos: config.claveDescargarDatos || "VALQUIRIA",
     claveEditar: config.claveEditar || "VALQUIRIA",
@@ -32,6 +33,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
     if (config) {
       setFormData({
         claveMaster: "VALQUIRIA",
+        claveAccesoApp: config.claveAccesoApp || "CECOM",
         claveBorrarDatos: config.claveBorrarDatos || "VALQUIRIA",
         claveDescargarDatos: config.claveDescargarDatos || "VALQUIRIA",
         claveEditar: config.claveEditar || "VALQUIRIA",
@@ -48,6 +50,9 @@ export const MasterView: React.FC<MasterViewProps> = ({
 
     // Determine what changed for the audit log
     const changedFields: string[] = [];
+    if ((formData.claveAccesoApp || "CECOM") !== (config.claveAccesoApp || "CECOM")) {
+      changedFields.push("Clave de Acceso a la Aplicación (SISTEMA QUIMERA)");
+    }
     if (formData.claveBorrarDatos !== (config.claveBorrarDatos || "VALQUIRIA")) {
       changedFields.push("Clave de Botón Borrar Datos");
     }
@@ -131,6 +136,19 @@ export const MasterView: React.FC<MasterViewProps> = ({
 
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
           <div>
+            <label className="text-black font-semibold block mb-1">
+              Clave de Acceso a la Aplicación (SISTEMA QUIMERA)
+            </label>
+            <input
+              type="text"
+              required
+              value={formData.claveAccesoApp || "CECOM"}
+              onChange={(e) => setFormData({ ...formData, claveAccesoApp: e.target.value.toUpperCase() })}
+              className="w-full bg-gray-400 border border-gray-500 text-slate-800 rounded-xl px-4 py-2.5 font-mono font-semibold uppercase focus:outline-none focus:border-gray-400"
+            />
+          </div>
+
+          <div>
             <label className="text-black font-semibold block mb-1">Clave de Acción Editar</label>
             <input
               type="text"
@@ -210,6 +228,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
           <div className="pt-3">
             {(() => {
               const isFormValid = Boolean(
+                formData.claveAccesoApp?.trim() &&
                 formData.claveEditar?.trim() &&
                 formData.claveBorrarDatos?.trim() &&
                 formData.claveDescargarDatos?.trim() &&

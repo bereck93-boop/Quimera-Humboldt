@@ -235,6 +235,7 @@ export interface HabitacionRecord extends BaseRecord {
 
 export interface MasterConfig {
   claveMaster: string;
+  claveAccesoApp?: string;
   claveBorrarDatos: string;
   claveDescargarDatos: string;
   claveRecorridos?: string;

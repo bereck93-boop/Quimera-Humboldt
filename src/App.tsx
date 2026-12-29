@@ -50,6 +50,7 @@ import { ResidualView } from "./components/ResidualView";
 import { MasterView } from "./components/MasterView";
 import { UniversalScannerView } from "./components/UniversalScannerView";
 import { SectionAccessGate } from "./components/SectionAccessGate";
+import { AppAccessGate } from "./components/AppAccessGate";
 import { DateSettingsModal } from "./components/DateSettingsModal";
 import { DirectoryModal } from "./components/DirectoryModal";
 import { GeminiAIModal } from "./components/GeminiAIModal";
@@ -390,6 +391,8 @@ export default function App() {
     fields: { key: keyof DirectoryItem; label: string; placeholder: string }[];
   } | null>(null);
 
+  const [isAppUnlocked, setIsAppUnlocked] = useState(false);
+
   // Master security configs
   const [masterConfig, setMasterConfig] = useState<MasterConfig>(() => {
     try {
@@ -398,6 +401,9 @@ export default function App() {
         const parsed = JSON.parse(saved);
         if (parsed.claveMaster === "TETRAGRAMATON" || !parsed.claveMaster) {
           parsed.claveMaster = "VALQUIRIA";
+        }
+        if (!parsed.claveAccesoApp) {
+          parsed.claveAccesoApp = "CECOM";
         }
         Object.keys(parsed).forEach((k) => {
           if (parsed[k] === "TETRAGRAMATON") parsed[k] = "VALQUIRIA";
@@ -408,6 +414,7 @@ export default function App() {
     } catch (e) {}
     return {
       claveMaster: "VALQUIRIA",
+      claveAccesoApp: "CECOM",
       claveBorrarDatos: "VALQUIRIA",
       claveDescargarDatos: "VALQUIRIA",
       claveEditar: "VALQUIRIA",
@@ -1203,6 +1210,9 @@ export default function App() {
           data.claveMaster = "VALQUIRIA";
           setDoc(doc(db, "master_settings", "global"), { ...data, claveMaster: "VALQUIRIA" }).catch(() => {});
         }
+        if (!data.claveAccesoApp) {
+          data.claveAccesoApp = "CECOM";
+        }
         setMasterConfig(data);
       }
     });
@@ -1692,7 +1702,11 @@ export default function App() {
   };
 
   const handleSaveMasterConfig = async (cfg: MasterConfig, actionDesc?: string) => {
-    const finalCfg = { ...cfg, claveMaster: "VALQUIRIA" };
+    const finalCfg = {
+      ...cfg,
+      claveMaster: "VALQUIRIA",
+      claveAccesoApp: (cfg.claveAccesoApp || "CECOM").trim().toUpperCase(),
+    };
     setMasterConfig(finalCfg);
     try {
       localStorage.setItem("control_acceso_master_config", JSON.stringify(finalCfg));
@@ -2106,6 +2120,18 @@ export default function App() {
         {renderBulkDeleteModal()}
         <SuccessToastContainer />
       </div>
+    );
+  }
+
+  if (!isAppUnlocked) {
+    return (
+      <>
+        <AppAccessGate
+          config={masterConfig}
+          onUnlock={() => setIsAppUnlocked(true)}
+        />
+        <SuccessToastContainer />
+      </>
     );
   }
 
