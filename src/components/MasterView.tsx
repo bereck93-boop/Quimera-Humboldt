@@ -51,7 +51,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
     // Determine what changed for the audit log
     const changedFields: string[] = [];
     if ((formData.claveAccesoApp || "CECOM") !== (config.claveAccesoApp || "CECOM")) {
-      changedFields.push("Clave de Acceso a la Aplicación (SISTEMA QUIMERA)");
+      changedFields.push("Clave de Acceso a la Aplicación (QUIMERA)");
     }
     if (formData.claveBorrarDatos !== (config.claveBorrarDatos || "VALQUIRIA")) {
       changedFields.push("Clave de Botón Borrar Datos");
@@ -137,7 +137,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
           <div>
             <label className="text-black font-semibold block mb-1">
-              Clave de Acceso a la Aplicación (SISTEMA QUIMERA)
+              Clave de Acceso a la Aplicación (QUIMERA)
             </label>
             <input
               type="text"

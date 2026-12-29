@@ -64,8 +64,8 @@ export const AppAccessGate: React.FC<AppAccessGateProps> = ({
             <div className="w-12 h-12 bg-[#18191e] border border-[#2b2d38] rounded-2xl flex items-center justify-center text-red-600 shrink-0 shadow-xs">
               <ChimeraIcon className="w-8 h-8 text-red-600" />
             </div>
-            <h1 className="text-xl sm:text-2xl font-black tracking-wide text-white uppercase leading-tight">
-              SISTEMA QUIMERA
+            <h1 className="text-2xl sm:text-3xl font-black tracking-widest text-white uppercase leading-tight">
+              QUIMERA
             </h1>
             <div className="w-12 h-12 bg-[#18191e] border border-[#2b2d38] rounded-2xl flex items-center justify-center text-red-600 shrink-0 shadow-xs">
               <ChimeraIcon className="w-8 h-8 text-red-600" flipped />
