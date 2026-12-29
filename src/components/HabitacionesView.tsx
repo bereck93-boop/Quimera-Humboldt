@@ -2032,11 +2032,11 @@ export const HabitacionesView: React.FC<HabitacionesViewProps> = ({
           {/* Ordered per-floor counter cards (TOTAL GENERAL + Piso 14 down to Piso 1 = 15 cards -> symmetric 3x5 desktop, 5x3 tablet, 1+7x2 mobile) */}
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5 md:gap-3 mb-5">
             <div className="col-span-2 sm:col-span-1 bg-[#1c1d22] border border-[#2b2d35] rounded-2xl p-3.5 md:p-4 flex flex-col justify-between shadow-md">
-              <div className="flex items-center justify-between gap-2 text-gray-200 text-xs sm:text-sm md:text-base font-extrabold tracking-wide uppercase">
+              <div className="flex items-center justify-between gap-2 text-gray-300 text-xs md:text-sm font-bold tracking-wide uppercase">
                 <span className="truncate">TOTAL GENERAL</span>
-                <BedDouble className="w-6 h-6 md:w-7 md:h-7 text-white shrink-0" />
+                <BedDouble className="w-5 h-5 text-white shrink-0" />
               </div>
-              <div className="text-3xl md:text-4xl leading-none font-black text-white mt-1.5 font-mono">
+              <div className="text-3xl md:text-4xl leading-none font-black text-gray-100 mt-2 font-mono">
                 {historialTotalGeneral}
               </div>
             </div>
@@ -2048,13 +2048,13 @@ export const HabitacionesView: React.FC<HabitacionesViewProps> = ({
                   key={piso}
                   className="bg-[#1c1d22] border border-[#2b2d35] rounded-2xl p-3.5 md:p-4 flex flex-col justify-between shadow-md"
                 >
-                  <div className="flex items-center justify-between gap-2 text-gray-200 text-xs sm:text-sm md:text-base font-extrabold tracking-wide uppercase">
+                  <div className="flex items-center justify-between gap-2 text-gray-300 text-xs md:text-sm font-bold tracking-wide uppercase">
                     <span className="inline-flex items-center gap-2 truncate">
-                      <span className={`w-3.5 h-3.5 md:w-4 md:h-4 rounded-full shrink-0 ${floorStyle.dot}`} />
+                      <span className={`w-3 h-3 rounded-full shrink-0 ${floorStyle.dot}`} />
                       <span>PISO {piso}</span>
                     </span>
                   </div>
-                  <div className="text-3xl md:text-4xl leading-none font-black text-white mt-1.5 font-mono">
+                  <div className="text-3xl md:text-4xl leading-none font-black text-gray-100 mt-2 font-mono">
                     {countsByFloor[piso] || 0}
                   </div>
                 </div>
