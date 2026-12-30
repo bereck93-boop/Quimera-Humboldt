@@ -45,9 +45,11 @@ export const SectionAccessGate: React.FC<SectionAccessGateProps> = ({
   const cleanConfigured = (configuredKey || "").trim().toUpperCase();
   const masterKey = (config.claveMaster || "VALQUIRIA").trim().toUpperCase();
   const isMasterModule = module === "master";
-  const isPasswordCorrect = isMasterModule
-    ? cleanEntered === "VALQUIRIA"
-    : cleanEntered === cleanConfigured || cleanEntered === masterKey;
+  const isPasswordCorrect =
+    cleanEntered.length > 0 &&
+    (isMasterModule
+      ? cleanEntered === "VALQUIRIA"
+      : cleanEntered === cleanConfigured || cleanEntered === masterKey);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

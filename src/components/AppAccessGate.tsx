@@ -41,12 +41,15 @@ export const AppAccessGate: React.FC<AppAccessGateProps> = ({
   const cleanEntered = password.trim().toUpperCase();
   const configuredAppKey = (config.claveAccesoApp || "CECOM").trim().toUpperCase();
   const masterKey = (config.claveMaster || "VALQUIRIA").trim().toUpperCase();
+  const isPasswordCorrect =
+    cleanEntered.length > 0 &&
+    (cleanEntered === configuredAppKey || cleanEntered === masterKey);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!cleanEntered) return;
 
-    if (cleanEntered === configuredAppKey || cleanEntered === masterKey) {
+    if (isPasswordCorrect) {
       setError(false);
       setPassword("");
       onUnlock();
@@ -121,7 +124,7 @@ export const AppAccessGate: React.FC<AppAccessGateProps> = ({
 
           <button
             type="submit"
-            disabled={!password.trim()}
+            disabled={!isPasswordCorrect}
             className="w-full flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#1c1d22] hover:bg-[#252830] text-white border border-[#2b2d35] font-bold text-sm cursor-pointer disabled:opacity-40 disabled:pointer-events-none transition-all shadow-sm"
           >
             <Check className="w-4 h-4 text-green-500 stroke-[2.5]" />
