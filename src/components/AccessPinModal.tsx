@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { X, Check } from "lucide-react";
+import { X, Check, Eye, EyeOff } from "lucide-react";
 
 interface AccessPinModalProps {
   isOpen: boolean;
@@ -19,6 +19,7 @@ export const AccessPinModal: React.FC<AccessPinModalProps> = ({
   validPins,
 }) => {
   const [pin, setPin] = useState("");
+  const [showPin, setShowPin] = useState(false);
   const [error, setError] = useState(false);
 
   if (!isOpen) return null;
@@ -36,6 +37,7 @@ export const AccessPinModal: React.FC<AccessPinModalProps> = ({
     if (isPinCorrect) {
       setError(false);
       setPin("");
+      setShowPin(false);
       try {
         onSuccess();
       } finally {
@@ -62,7 +64,7 @@ export const AccessPinModal: React.FC<AccessPinModalProps> = ({
             <label className="block text-xs font-semibold text-gray-300">Clave de Acceso</label>
             <div className="relative">
               <input
-                type="password"
+                type={showPin ? "text" : "password"}
                 maxLength={20}
                 value={pin}
                 onChange={(e) => {
@@ -75,8 +77,17 @@ export const AccessPinModal: React.FC<AccessPinModalProps> = ({
                   error
                     ? "border-red-500 ring-1 ring-red-500"
                     : "border-[#323642] focus:border-gray-400 focus:ring-1 focus:ring-gray-400"
-                } rounded-xl px-4 py-2.5 text-sm text-white placeholder-gray-500 outline-none transition-all tracking-widest text-center font-mono`}
+                } rounded-xl pl-11 pr-11 py-2.5 text-sm text-white placeholder-gray-500 outline-none transition-all tracking-widest text-center font-mono`}
               />
+              <button
+                type="button"
+                onClick={() => setShowPin((prev) => !prev)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white cursor-pointer p-1 transition-colors"
+                title={showPin ? "Ocultar clave" : "Mostrar clave"}
+                tabIndex={-1}
+              >
+                {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
             {error && <p className="text-[11px] text-red-400 font-medium">Clave incorrecta.</p>}
           </div>
@@ -87,6 +98,7 @@ export const AccessPinModal: React.FC<AccessPinModalProps> = ({
               type="button"
               onClick={() => {
                 setPin("");
+                setShowPin(false);
                 setError(false);
                 onClose();
               }}
