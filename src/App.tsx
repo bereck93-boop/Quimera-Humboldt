@@ -1234,21 +1234,54 @@ export default function App() {
     }
   };
 
-  const handleAddAuthorizedUser = async (email: string) => {
+  const handleAddAuthorizedUser = async (email: string, etiqueta?: string) => {
     const cleanEmail = email.trim().toLowerCase();
+    const cleanLabel = (etiqueta || "").trim().slice(0, 80);
     const path = `authorized_users/${cleanEmail}`;
     try {
       await setDoc(
         doc(db, "authorized_users", cleanEmail),
         sanitizeForFirestore({
           email: cleanEmail,
+          ...(cleanLabel ? { etiqueta: cleanLabel } : {}),
           addedBy: auth.currentUser?.email || BOOTSTRAP_ADMIN_EMAIL,
           timestamp: Date.now(),
         })
       );
       showAppToast({
         title: "Cuenta autorizada",
-        detail: `${cleanEmail} ya puede ingresar desde cualquier dispositivo`,
+        detail: cleanLabel
+          ? `${cleanLabel} (${cleanEmail}) ya puede ingresar desde cualquier dispositivo`
+          : `${cleanEmail} ya puede ingresar desde cualquier dispositivo`,
+        moduleLabel: "MASTER",
+        type: "success",
+      });
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        handleFirestoreError(err, OperationType.WRITE, path);
+      }
+      throw err;
+    }
+  };
+
+  const handleUpdateAuthorizedUserLabel = async (email: string, etiqueta: string) => {
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanLabel = etiqueta.trim().slice(0, 80);
+    const path = `authorized_users/${cleanEmail}`;
+    const existingEntry = authorizedUsers.find((u) => u.email.toLowerCase() === cleanEmail);
+    try {
+      await setDoc(
+        doc(db, "authorized_users", cleanEmail),
+        sanitizeForFirestore({
+          email: cleanEmail,
+          ...(cleanLabel ? { etiqueta: cleanLabel } : {}),
+          addedBy: existingEntry?.addedBy || auth.currentUser?.email || BOOTSTRAP_ADMIN_EMAIL,
+          timestamp: existingEntry?.timestamp || Date.now(),
+        })
+      );
+      showAppToast({
+        title: cleanLabel ? "Etiqueta actualizada" : "Etiqueta eliminada",
+        detail: cleanLabel ? `${cleanEmail} → ${cleanLabel}` : `Se quitó la etiqueta de ${cleanEmail}`,
         moduleLabel: "MASTER",
         type: "success",
       });
@@ -2053,6 +2086,7 @@ export default function App() {
               currentUserEmail={firebaseUser?.email}
               authorizedUsers={authorizedUsers}
               onAddAuthorizedUser={handleAddAuthorizedUser}
+              onUpdateAuthorizedUserLabel={handleUpdateAuthorizedUserLabel}
               onRemoveAuthorizedUser={handleRemoveAuthorizedUser}
             />
           ))}

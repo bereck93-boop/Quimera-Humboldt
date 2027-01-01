@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from "react";
-import { KeyRound, Check, UserPlus, Trash2, Users } from "lucide-react";
+import React, { useState, useEffect, useRef } from "react";
+import { KeyRound, Check, UserPlus, Trash2, Users, Tag } from "lucide-react";
 import { MasterConfig } from "../types";
 import { showAppToast } from "./SuccessToast";
 
 export interface AuthorizedUserEntry {
   email: string;
+  etiqueta?: string;
   addedBy?: string;
   timestamp: number;
 }
@@ -15,7 +16,8 @@ interface MasterViewProps {
   isAdminUser?: boolean;
   currentUserEmail?: string | null;
   authorizedUsers?: AuthorizedUserEntry[];
-  onAddAuthorizedUser?: (email: string) => Promise<void>;
+  onAddAuthorizedUser?: (email: string, etiqueta?: string) => Promise<void>;
+  onUpdateAuthorizedUserLabel?: (email: string, etiqueta: string) => Promise<void>;
   onRemoveAuthorizedUser?: (email: string) => Promise<void>;
 }
 
@@ -26,6 +28,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
   currentUserEmail,
   authorizedUsers = [],
   onAddAuthorizedUser,
+  onUpdateAuthorizedUserLabel,
   onRemoveAuthorizedUser,
 }) => {
   const [formData, setFormData] = useState<MasterConfig>({
@@ -43,7 +46,11 @@ export const MasterView: React.FC<MasterViewProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [newAuthEmail, setNewAuthEmail] = useState("");
+  const [newAuthLabel, setNewAuthLabel] = useState("");
   const [isAddingEmail, setIsAddingEmail] = useState(false);
+  const [draftLabels, setDraftLabels] = useState<Record<string, string>>({});
+  const [savingLabelEmail, setSavingLabelEmail] = useState<string | null>(null);
+  const savingLockRef = useRef<Record<string, boolean>>({});
 
   // Synchronize when config loads from Firestore
   useEffect(() => {
@@ -122,6 +129,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
     e.preventDefault();
     if (!onAddAuthorizedUser) return;
     const clean = newAuthEmail.trim().toLowerCase();
+    const cleanLabel = newAuthLabel.trim().slice(0, 80);
     if (!clean || !/^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(clean)) {
       showAppToast({
         title: "Correo inválido",
@@ -133,11 +141,90 @@ export const MasterView: React.FC<MasterViewProps> = ({
     }
     setIsAddingEmail(true);
     try {
-      await onAddAuthorizedUser(clean);
+      await onAddAuthorizedUser(clean, cleanLabel);
       setNewAuthEmail("");
+      setNewAuthLabel("");
     } finally {
       setIsAddingEmail(false);
     }
+  };
+
+  const commitLabel = async (email: string, savedLabel?: string) => {
+    if (!onUpdateAuthorizedUserLabel) return;
+    const emailLower = email.toLowerCase();
+    if (savingLockRef.current[emailLower]) return;
+    const currentDraft = draftLabels[emailLower];
+    if (currentDraft === undefined) return;
+    const nextTrimmed = currentDraft.trim().slice(0, 80);
+    const prevTrimmed = (savedLabel || "").trim();
+    if (nextTrimmed === prevTrimmed) {
+      setDraftLabels((prev) => {
+        const copy = { ...prev };
+        delete copy[emailLower];
+        return copy;
+      });
+      return;
+    }
+    savingLockRef.current[emailLower] = true;
+    setSavingLabelEmail(emailLower);
+    try {
+      await onUpdateAuthorizedUserLabel(emailLower, nextTrimmed);
+      setDraftLabels((prev) => {
+        const copy = { ...prev };
+        delete copy[emailLower];
+        return copy;
+      });
+    } finally {
+      savingLockRef.current[emailLower] = false;
+      setSavingLabelEmail(null);
+    }
+  };
+
+  const renderLabelEditor = (email: string, savedLabel?: string) => {
+    const emailLower = email.toLowerCase();
+    const value = draftLabels[emailLower] !== undefined ? draftLabels[emailLower] : (savedLabel || "");
+    const isDirty = value.trim() !== (savedLabel || "").trim();
+    const isThisSaving = savingLabelEmail === emailLower;
+
+    return (
+      <div className="flex items-center gap-1.5 w-full sm:w-auto sm:min-w-[210px] sm:max-w-[260px]">
+        <div className="relative flex-1">
+          <Tag className="w-3.5 h-3.5 text-amber-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            maxLength={80}
+            value={value}
+            disabled={!onUpdateAuthorizedUserLabel || isThisSaving}
+            onChange={(e) =>
+              setDraftLabels((prev) => ({ ...prev, [emailLower]: e.target.value }))
+            }
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void commitLabel(emailLower, savedLabel);
+              }
+            }}
+            onBlur={() => {
+              void commitLabel(emailLower, savedLabel);
+            }}
+            placeholder="Colocar etiqueta..."
+            className="w-full bg-gray-50 border border-gray-300 focus:bg-white focus:border-black rounded-lg pl-8 pr-2.5 py-1.5 text-xs font-semibold text-black placeholder-gray-400 focus:outline-none transition-colors"
+          />
+        </div>
+        {isDirty && (
+          <button
+            type="button"
+            disabled={isThisSaving}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => void commitLabel(emailLower, savedLabel)}
+            className="p-1.5 rounded-lg bg-[#1c1d22] hover:bg-[#252830] text-emerald-400 cursor-pointer shrink-0 disabled:opacity-40"
+            title="Guardar etiqueta"
+          >
+            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+          </button>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -306,69 +393,92 @@ export const MasterView: React.FC<MasterViewProps> = ({
             </div>
           </div>
 
-          <form onSubmit={handleAddEmailSubmit} className="flex flex-col sm:flex-row gap-2 text-xs">
+          <form onSubmit={handleAddEmailSubmit} className="grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs">
             <input
               type="email"
               required
               value={newAuthEmail}
               onChange={(e) => setNewAuthEmail(e.target.value)}
               placeholder="correo.operador@gmail.com"
-              className="flex-1 bg-white border border-gray-300 text-black rounded-xl px-4 py-2.5 font-mono focus:outline-none focus:border-black"
+              className="sm:col-span-5 bg-white border border-gray-300 text-black rounded-xl px-4 py-2.5 font-mono focus:outline-none focus:border-black"
+            />
+            <input
+              type="text"
+              maxLength={80}
+              value={newAuthLabel}
+              onChange={(e) => setNewAuthLabel(e.target.value)}
+              placeholder="Etiqueta (ej: Richar Asten)"
+              className="sm:col-span-4 bg-white border border-gray-300 text-black rounded-xl px-4 py-2.5 font-semibold focus:outline-none focus:border-black"
             />
             <button
               type="submit"
               disabled={isAddingEmail || !newAuthEmail.trim()}
-              className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#1c1d22] hover:bg-[#252830] text-white border border-[#2b2d35] font-bold cursor-pointer disabled:opacity-40 transition-all shrink-0"
+              className="sm:col-span-3 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#1c1d22] hover:bg-[#252830] text-white border border-[#2b2d35] font-bold cursor-pointer disabled:opacity-40 transition-all shrink-0"
             >
-              <UserPlus className="w-4 h-4 text-emerald-400" />
-              <span>{isAddingEmail ? "Autorizando..." : "Autorizar Correo"}</span>
+              <UserPlus className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>{isAddingEmail ? "Autorizando..." : "Autorizar"}</span>
             </button>
           </form>
 
           <div className="space-y-2 text-xs">
-            <div className="flex items-center justify-between bg-white border border-gray-200 rounded-xl px-4 py-2.5">
-              <div>
-                <p className="font-mono font-bold text-black">
-                  bereck93@gmail.com
-                  {currentUserEmail?.toLowerCase() === "bereck93@gmail.com" && " (Tú)"}
-                </p>
-                <p className="text-[11px] text-gray-600">Administrador Principal</p>
-              </div>
-              <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-lg">
-                Permanente
-              </span>
-            </div>
+            {(() => {
+              const adminEmail = "bereck93@gmail.com";
+              const adminEntry = authorizedUsers.find((u) => u.email.toLowerCase() === adminEmail);
+              return (
+                <div className="bg-white border border-gray-200 rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <p className="font-mono font-bold text-black truncate">
+                      {adminEmail}
+                      {currentUserEmail?.toLowerCase() === adminEmail && " (Tú)"}
+                    </p>
+                    <p className="text-[11px] text-gray-600">Administrador Principal</p>
+                  </div>
+                  <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap justify-end">
+                    {renderLabelEditor(adminEmail, adminEntry?.etiqueta)}
+                    <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg shrink-0">
+                      Permanente
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
 
             {authorizedUsers
               .filter((u) => u.email.toLowerCase() !== "bereck93@gmail.com")
-              .map((user) => (
-                <div
-                  key={user.email}
-                  className="flex items-center justify-between bg-white border border-gray-200 rounded-xl px-4 py-2.5"
-                >
-                  <div className="min-w-0 pr-3">
-                    <p className="font-mono font-semibold text-black truncate">
-                      {user.email}
-                      {currentUserEmail?.toLowerCase() === user.email.toLowerCase() && " (Tú)"}
-                    </p>
-                    {user.addedBy && (
-                      <p className="text-[11px] text-gray-600 truncate">
-                        Autorizado por {user.addedBy}
+              .map((user) => {
+                const emailLower = user.email.toLowerCase();
+                return (
+                  <div
+                    key={user.email}
+                    className="bg-white border border-gray-200 rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-mono font-semibold text-black truncate">
+                        {user.email}
+                        {currentUserEmail?.toLowerCase() === emailLower && " (Tú)"}
                       </p>
-                    )}
+                      {user.addedBy && (
+                        <p className="text-[11px] text-gray-600 truncate">
+                          Autorizado por {user.addedBy}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap justify-end">
+                      {renderLabelEditor(user.email, user.etiqueta)}
+                      {onRemoveAuthorizedUser && (
+                        <button
+                          type="button"
+                          onClick={() => onRemoveAuthorizedUser(user.email)}
+                          className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 border border-transparent hover:border-red-200 cursor-pointer transition-colors shrink-0"
+                          title="Revocar acceso"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  {onRemoveAuthorizedUser && (
-                    <button
-                      type="button"
-                      onClick={() => onRemoveAuthorizedUser(user.email)}
-                      className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 border border-transparent hover:border-red-200 cursor-pointer transition-colors shrink-0"
-                      title="Revocar acceso"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-              ))}
+                );
+              })}
           </div>
         </div>
       )}

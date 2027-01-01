@@ -483,8 +483,9 @@ service cloud.firestore {
 
     function isValidAuthorizedUser(data) {
       return data.keys().hasAll(['email', 'timestamp']) &&
-        data.keys().hasOnly(['email', 'addedBy', 'timestamp']) &&
+        data.keys().hasOnly(['email', 'etiqueta', 'addedBy', 'timestamp']) &&
         isRequiredStr(data, 'email', 254) &&
+        isOptionalStr(data, 'etiqueta', 80) &&
         isOptionalStr(data, 'addedBy', 254) &&
         isValidTimestampNum(data, 'timestamp');
     }

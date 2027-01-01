@@ -1,4 +1,4 @@
-const CACHE_NAME = "control-acceso-offline-v1";
+const CACHE_NAME = "control-acceso-offline-v2";
 const CORE_ASSETS = ["/", "/index.html", "/favicon.ico"];
 
 self.addEventListener("install", (event) => {
@@ -37,6 +37,8 @@ function shouldBypass(request, url) {
   if (
     url.pathname.startsWith("/api/") ||
     url.pathname.startsWith("/events") ||
+    url.pathname.startsWith("/src/") ||
+    url.pathname.startsWith("/node_modules/") ||
     url.pathname === "/sw.js" ||
     url.pathname.includes("sockjs-node") ||
     url.pathname.includes("@vite") ||

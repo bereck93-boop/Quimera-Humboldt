@@ -401,6 +401,7 @@
       "type": "object",
       "properties": {
         "email": { "type": "string", "maxLength": 254 },
+        "etiqueta": { "type": "string", "maxLength": 80 },
         "addedBy": { "type": "string", "maxLength": 254 },
         "timestamp": { "type": "number" }
       },
