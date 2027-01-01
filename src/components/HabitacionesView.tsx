@@ -764,10 +764,17 @@ export const HabitacionesView: React.FC<HabitacionesViewProps> = ({
   };
 
   const handleSetSinNovedad = (itemName: string) => {
-    if (!isNotaItem(itemName)) return;
+    const nota = isNotaItem(itemName);
     setFormItems((prev) => ({
       ...prev,
       [itemName]: {
+        ...(nota
+          ? {}
+          : {
+              existencia:
+                prev[itemName]?.existencia ||
+                (isLostAndFoundItem(itemName) ? "NO" : "SI"),
+            }),
         hasNovedad: false,
         hasObservacion: false,
         novedadTexto: "",
@@ -1316,7 +1323,7 @@ export const HabitacionesView: React.FC<HabitacionesViewProps> = ({
                   {startedHabitacion ? (
                     <>
                       HABITACIÓN {startedHabitacion}
-                      <span className="text-xs font-bold text-emerald-400 ml-2">
+                      <span className={`text-xs font-extrabold ml-2 transition-colors ${isExpanded && startedHabitacion ? "text-emerald-400" : "text-emerald-700 group-hover:text-emerald-400"}`}>
                         (PISO {startedPiso} • INICIADA)
                       </span>
                     </>
@@ -1424,7 +1431,7 @@ export const HabitacionesView: React.FC<HabitacionesViewProps> = ({
                       };
                       const isNovedad = !!itemState.hasNovedad;
                       const isObservacion = !!itemState.hasObservacion;
-                      const isSinNovedad = nota && !isNovedad && !isObservacion;
+                      const isSinNovedad = !isNovedad && !isObservacion;
                       const isNo = !nota && itemState.existencia === "NO";
                       const isSi = !nota && !isNo;
                       const hasDetail = isNovedad || isObservacion;
@@ -1513,50 +1520,16 @@ export const HabitacionesView: React.FC<HabitacionesViewProps> = ({
                               </div>
 
                               {/* Right controls */}
-                              <div className="flex flex-col items-start gap-2 md:flex-row md:items-center md:gap-3.5 order-1 md:order-2 min-w-0">
-                                {nota ? (
-                                  /* ONLY NOTA has SIN NOVEDAD, NOVEDAD and OBSERVACIÓN (no SÍ / NO) */
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSetSinNovedad(itemName)}
-                                    className="flex items-center gap-1.5 text-xs font-bold cursor-pointer select-none py-1 px-1.5 rounded-lg hover:bg-white/10 transition-colors"
-                                  >
-                                    <span
-                                      className={`w-4 h-4 rounded-full border-2 flex items-center justify-center transition-all ${
-                                        isSinNovedad
-                                          ? "border-black group-hover:border-white bg-transparent"
-                                          : hasDetail
-                                          ? "border-gray-500 bg-transparent"
-                                          : "border-gray-400 bg-transparent opacity-60"
-                                      }`}
-                                    >
-                                      {isSinNovedad && (
-                                        <span className="w-2 h-2 rounded-full bg-black group-hover:bg-white" />
-                                      )}
-                                    </span>
-                                    <span
-                                      className={`transition-colors whitespace-nowrap ${
-                                        isSinNovedad
-                                          ? hasDetail
-                                            ? "text-white font-black"
-                                            : "text-black font-black group-hover:text-white"
-                                          : hasDetail
-                                          ? "text-white"
-                                          : "text-black group-hover:text-white"
-                                      }`}
-                                    >
-                                      SIN NOVEDAD
-                                    </span>
-                                  </button>
-                                ) : (
-                                  /* Items 1–21 have SÍ / NO selector */
+                              <div className="flex flex-col items-start gap-2 md:flex-row md:flex-wrap md:items-center md:justify-end md:gap-3 order-1 md:order-2 min-w-0">
+                                {!nota && (
+                                  /* Items 1–21 keep SÍ / NO selector */
                                   <div className="flex items-center gap-1 bg-black/10 group-hover:bg-white/10 p-1 rounded-xl border border-black/15 group-hover:border-white/20">
                                     <button
                                       type="button"
                                       onClick={() => handleSetExistencia(itemName, "SI")}
                                       className={`px-3 py-1 rounded-lg text-[11px] font-black uppercase tracking-wider cursor-pointer transition-all ${
                                         isSi
-                                          ? "bg-emerald-600 text-white shadow-xs"
+                                          ? "bg-emerald-700 text-white shadow-xs"
                                           : hasDetail
                                           ? "text-gray-300 hover:text-white"
                                           : "text-gray-700 group-hover:text-gray-200 hover:text-black"
@@ -1579,6 +1552,40 @@ export const HabitacionesView: React.FC<HabitacionesViewProps> = ({
                                     </button>
                                   </div>
                                 )}
+
+                                {/* SIN NOVEDAD */}
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetSinNovedad(itemName)}
+                                  className="flex items-center gap-1.5 text-xs font-bold cursor-pointer select-none py-1 px-1.5 rounded-lg hover:bg-white/10 transition-colors"
+                                >
+                                  <span
+                                    className={`w-4 h-4 rounded-full border-2 flex items-center justify-center transition-all ${
+                                      isSinNovedad
+                                        ? "border-black group-hover:border-white bg-transparent"
+                                        : hasDetail
+                                        ? "border-gray-500 bg-transparent"
+                                        : "border-gray-400 bg-transparent opacity-60"
+                                    }`}
+                                  >
+                                    {isSinNovedad && (
+                                      <span className="w-2 h-2 rounded-full bg-black group-hover:bg-white" />
+                                    )}
+                                  </span>
+                                  <span
+                                    className={`transition-colors whitespace-nowrap ${
+                                      isSinNovedad
+                                        ? hasDetail
+                                          ? "text-white font-black"
+                                          : "text-black font-black group-hover:text-white"
+                                        : hasDetail
+                                        ? "text-white"
+                                        : "text-black group-hover:text-white"
+                                    }`}
+                                  >
+                                    SIN NOVEDAD
+                                  </span>
+                                </button>
 
                                 {/* NOVEDAD */}
                                 <button
@@ -2837,7 +2844,7 @@ const EditHabitacionModal: React.FC<EditHabitacionModalProps> = ({
                               )
                             }
                             className={`px-2.5 py-0.5 rounded text-[10px] font-black cursor-pointer ${
-                              det.existencia !== "NO" ? "bg-emerald-600 text-white" : "text-gray-600"
+                              det.existencia !== "NO" ? "bg-emerald-700 text-white" : "text-gray-600"
                             }`}
                           >
                             SÍ
@@ -2857,33 +2864,31 @@ const EditHabitacionModal: React.FC<EditHabitacionModalProps> = ({
                           </button>
                         </div>
                       )}
-                      {nota && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setItems((prev) =>
-                              prev.map((it, i) =>
-                                i === idx
-                                  ? {
-                                      ...it,
-                                      hasNovedad: false,
-                                      hasObservacion: false,
-                                      novedadTexto: "",
-                                      observacionTexto: "",
-                                    }
-                                  : it
-                              )
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setItems((prev) =>
+                            prev.map((it, i) =>
+                              i === idx
+                                ? {
+                                    ...it,
+                                    hasNovedad: false,
+                                    hasObservacion: false,
+                                    novedadTexto: "",
+                                    observacionTexto: "",
+                                  }
+                                : it
                             )
-                          }
-                          className={`px-2 py-0.5 rounded text-[10px] font-black border cursor-pointer ${
-                            !det.hasNovedad && !det.hasObservacion
-                              ? "bg-black text-white border-black"
-                              : "bg-gray-100 text-gray-700 border-gray-300"
-                          }`}
-                        >
-                          SIN NOVEDAD
-                        </button>
-                      )}
+                          )
+                        }
+                        className={`px-2 py-0.5 rounded text-[10px] font-black border cursor-pointer ${
+                          !det.hasNovedad && !det.hasObservacion
+                            ? "bg-black text-white border-black"
+                            : "bg-gray-100 text-gray-700 border-gray-300"
+                        }`}
+                      >
+                        SIN NOVEDAD
+                      </button>
                       <button
                         type="button"
                         onClick={() =>

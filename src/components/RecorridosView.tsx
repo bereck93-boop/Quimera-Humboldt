@@ -1690,7 +1690,7 @@ export const RecorridosView: React.FC<RecorridosViewProps> = ({
                       isExpanded ? "text-white" : "text-black group-hover:text-white"
                     }`}
                   >
-                    {cat} {categoryStarted[cat] && <span className="text-xs font-bold text-emerald-400 ml-2">(INICIADO)</span>}
+                    {cat} {categoryStarted[cat] && <span className={`text-xs font-extrabold ml-2 transition-colors ${isExpanded ? "text-emerald-400" : "text-emerald-700 group-hover:text-emerald-400"}`}>(INICIADO)</span>}
                   </span>
 
                   {!categoryStarted[cat] && (

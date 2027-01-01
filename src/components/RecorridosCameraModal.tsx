@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useCallback } from "react";
-import { X, Camera, RotateCcw, AlertTriangle, Upload, Flashlight, FlashlightOff } from "lucide-react";
+import { X, Camera, RotateCcw, AlertTriangle, Flashlight, FlashlightOff } from "lucide-react";
 import { compressImageDataUrl } from "../utils/photoCollageUtils";
 import {
   getVideoTrackFromStream,
@@ -23,12 +23,10 @@ export const RecorridosCameraModal: React.FC<RecorridosCameraModalProps> = ({
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
   const [isCapturing, setIsCapturing] = useState(false);
-  const [isProcessingFile, setIsProcessingFile] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
 
   const stopCamera = useCallback(() => {
@@ -118,34 +116,6 @@ export const RecorridosCameraModal: React.FC<RecorridosCameraModalProps> = ({
     }
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    e.target.value = "";
-    setIsProcessingFile(true);
-
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      const rawDataUrl = event.target?.result as string;
-      if (!rawDataUrl) {
-        setIsProcessingFile(false);
-        return;
-      }
-
-      const compressedDataUrl = await compressImageDataUrl(rawDataUrl, 1024, 0.72);
-      stopCamera();
-      onCapture(compressedDataUrl);
-      onClose();
-      setIsProcessingFile(false);
-    };
-    reader.onerror = () => {
-      setIsProcessingFile(false);
-      setCameraError("Error al leer el archivo de imagen seleccionado.");
-    };
-    reader.readAsDataURL(file);
-  };
-
   const toggleCameraFacing = () => {
     const nextFacing = facingMode === "environment" ? "user" : "environment";
     setTorchOn(false);
@@ -233,26 +203,6 @@ export const RecorridosCameraModal: React.FC<RecorridosCameraModalProps> = ({
               <span className="flex-1 leading-snug">{cameraError}</span>
             </div>
           )}
-
-          {/* Hidden File Input for uploading from computer */}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleFileUpload}
-            className="hidden"
-          />
-
-          {/* Button matching the red-framed reference image (image_eeaf51dc.png) in the position marked by the green box */}
-          <button
-            type="button"
-            disabled={isProcessingFile}
-            onClick={() => fileInputRef.current?.click()}
-            className="w-full py-3 bg-black hover:bg-gray-900 text-white rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer shadow-md transition-all active:scale-98 border border-gray-800"
-          >
-            <Upload className="w-4 h-4 text-cyan-400 stroke-[2.2]" />
-            <span>{isProcessingFile ? "Procesando Imagen..." : "Cargar Imagen desde Ordenador"}</span>
-          </button>
         </div>
 
         {/* Footer Actions */}
