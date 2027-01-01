@@ -349,6 +349,7 @@ export const UniversalScannerView: React.FC<UniversalScannerViewProps> = ({
     capturedFotoUrl: string;
     extractedNombre: string;
     extractedCedula: string;
+    sourceLabel?: string;
   } | null>(null);
   const [isProcessingEgreso, setIsProcessingEgreso] = useState(false);
   const [evidenciaEgresoFotoUrl, setEvidenciaEgresoFotoUrl] = useState("");
@@ -2286,12 +2287,127 @@ export const UniversalScannerView: React.FC<UniversalScannerViewProps> = ({
     return null;
   };
 
+  const findActiveManualMatch = (
+    tab: "colaboradores" | "contratistas" | "extras",
+    rawNombre: string,
+    rawCedula: string
+  ) => {
+    const nombre = (rawNombre || "").trim().toUpperCase();
+    const cedula = (rawCedula || "").trim().toUpperCase();
+    const targetDigits = cleanCedulaDigits(cedula);
+    const targetNormName = normalize(nombre);
+    if (!targetNormName && targetDigits.length < 5) return null;
+
+    const isActiveStatus = (estatus?: string) => estatus === "Activo" || estatus === "Pernocta";
+
+    const hasCedulaConflict = (recCedula?: string) => {
+      if (targetDigits.length < 5) return false;
+      const recDigits = cleanCedulaDigits(recCedula);
+      return recDigits.length >= 5 && recDigits !== targetDigits;
+    };
+
+    const matchesByCedula = (rec: { cedula?: string }) => {
+      if (isSameCedula(rec.cedula, cedula)) return true;
+      if (targetDigits.length >= 5 && cleanCedulaDigits(rec.cedula) === targetDigits) return true;
+      if (
+        cedula &&
+        cedula !== "N/A" &&
+        rec.cedula &&
+        rec.cedula.trim().toUpperCase() === cedula
+      ) {
+        return true;
+      }
+      return false;
+    };
+
+    const matchesByExactName = (rec: { nombreApellido?: string; cedula?: string }) =>
+      targetNormName.length >= 3 &&
+      Boolean(rec.nombreApellido) &&
+      normalize(rec.nombreApellido) === targetNormName &&
+      !hasCedulaConflict(rec.cedula);
+
+    const matchesByPerson = (rec: { nombreApellido?: string; cedula?: string }) =>
+      targetNormName.length >= 3 &&
+      isSamePerson(
+        { nombre, cedula },
+        { nombre: rec.nombreApellido, cedula: rec.cedula },
+        { allowOneDigitOcrDiff: isFromCedulaCapture }
+      );
+
+    const pools: {
+      module: "colaboradores" | "contratistas" | "extras";
+      moduleLabel: string;
+      records: Array<ColaboradorRecord | ContratistaRecord | ExtraRecord>;
+    }[] = [
+      { module: "colaboradores", moduleLabel: "COLABORADORES", records: colaboradores },
+      { module: "contratistas", moduleLabel: "CONTRATISTAS", records: contratistas },
+      { module: "extras", moduleLabel: "EXTRAS", records: extras },
+    ];
+
+    const prioritizedPools = [
+      ...pools.filter((p) => p.module === tab),
+      ...pools.filter((p) => p.module !== tab),
+    ];
+
+    // 1. Coincidencia por cédula en registros activos (priorizando categoría seleccionada)
+    for (const pool of prioritizedPools) {
+      const hit = pool.records.find((r) => isActiveStatus(r.estatus) && matchesByCedula(r));
+      if (hit) {
+        return { module: pool.module, moduleLabel: pool.moduleLabel, record: hit };
+      }
+    }
+
+    // 2. Coincidencia por nombre exacto sin conflicto de cédula (priorizando categoría seleccionada)
+    for (const pool of prioritizedPools) {
+      const hit = pool.records.find((r) => isActiveStatus(r.estatus) && matchesByExactName(r));
+      if (hit) {
+        return { module: pool.module, moduleLabel: pool.moduleLabel, record: hit };
+      }
+    }
+
+    // 3. Coincidencia por tokens/persona en la categoría seleccionada
+    const selectedPool = pools.find((p) => p.module === tab);
+    if (selectedPool) {
+      const hit = selectedPool.records.find((r) => isActiveStatus(r.estatus) && matchesByPerson(r));
+      if (hit) {
+        return { module: selectedPool.module, moduleLabel: selectedPool.moduleLabel, record: hit };
+      }
+    }
+
+    return null;
+  };
+
+  const activeManualMatch = useMemo(() => {
+    if (!showNuevoModal) return null;
+    if (nuevoType === "colaboradores") {
+      return findActiveManualMatch("colaboradores", colabNombre, colabCedula);
+    }
+    if (nuevoType === "contratistas") {
+      return findActiveManualMatch("contratistas", contNombre, contCedula);
+    }
+    return findActiveManualMatch("extras", extraNombre, extraCedula);
+  }, [
+    showNuevoModal,
+    nuevoType,
+    colabNombre,
+    colabCedula,
+    contNombre,
+    contCedula,
+    extraNombre,
+    extraCedula,
+    colaboradores,
+    contratistas,
+    extras,
+    isFromCedulaCapture,
+  ]);
+
   const executeEgresoCedula = async (matchData: {
     module: "colaboradores" | "contratistas" | "extras";
     moduleLabel: string;
     record: ColaboradorRecord | ContratistaRecord | ExtraRecord;
     extractedNombre?: string;
     extractedCedula?: string;
+    sourceLabel?: string;
   }) => {
     if (isProcessingEgreso) return;
     const { module, moduleLabel, record } = matchData;
@@ -2365,7 +2481,7 @@ export const UniversalScannerView: React.FC<UniversalScannerViewProps> = ({
             ? `EGRESO CONTRATISTA: ${nombre}`
             : `EGRESO EXTRA: ${nombre}`,
         details,
-        extraInfo: `Salida por Escáner de Cédula registrada a las ${formatDateTime().split(",")[1].trim()}`,
+        extraInfo: `Salida por ${matchData.sourceLabel || "Escáner de Cédula"} registrada a las ${formatDateTime().split(",")[1].trim()}`,
         badgeColor: "bg-amber-500/20 text-amber-300 border-amber-500/40",
         icon: iconComp,
         success: true,
@@ -3071,6 +3187,48 @@ export const UniversalScannerView: React.FC<UniversalScannerViewProps> = ({
     e.preventDefault();
     setNuevoModalError(null);
     setNuevoErrorField(null);
+
+    const currentNombreInput =
+      nuevoType === "colaboradores"
+        ? colabNombre
+        : nuevoType === "contratistas"
+        ? contNombre
+        : extraNombre;
+    const currentCedulaInput =
+      nuevoType === "colaboradores"
+        ? colabCedula
+        : nuevoType === "contratistas"
+        ? contCedula
+        : extraCedula;
+
+    const activeMatch = findActiveManualMatch(nuevoType, currentNombreInput, currentCedulaInput);
+    if (activeMatch) {
+      const carriedEgresoFoto = evidenciaFotoUrl || "";
+      const carriedEgresoDocumento = evidenciaDocumentoUrl || "";
+      const fallbackCapturedFoto = capturedFotoUrl || "";
+      const manualSourceLabel = isFromCedulaCapture
+        ? "Escáner de Cédula"
+        : "Registro Manual (+ Nuevo)";
+
+      resetNuevoForms();
+      setShowNuevoModal(false);
+      setEvidenciaEgresoFotoUrl(carriedEgresoFoto);
+      setEvidenciaEgresoDocumentoUrl(carriedEgresoDocumento);
+      setExistingCedulaMatch({
+        module: activeMatch.module,
+        moduleLabel: activeMatch.moduleLabel,
+        record: activeMatch.record,
+        capturedFotoUrl: activeMatch.record.fotoUrl || fallbackCapturedFoto,
+        extractedNombre:
+          activeMatch.record.nombreApellido || currentNombreInput.trim().toUpperCase(),
+        extractedCedula:
+          activeMatch.record.cedula || currentCedulaInput.trim().toUpperCase(),
+        sourceLabel: manualSourceLabel,
+      });
+      playBeep(true);
+      triggerHaptic();
+      return;
+    }
 
     const now = Date.now();
     const formattedDate = `${new Date().getDate()}/${new Date().getMonth() + 1}/${new Date().getFullYear()}, ${formatDateTime().split(",")[1].trim()}`;
@@ -4111,7 +4269,7 @@ export const UniversalScannerView: React.FC<UniversalScannerViewProps> = ({
                       </label>
                       <input
                         type="text"
-                        required
+                        required={!activeManualMatch}
                         autoComplete="off"
                         spellCheck={false}
                         list="scanner-colab-nombres-list"
@@ -4161,7 +4319,7 @@ export const UniversalScannerView: React.FC<UniversalScannerViewProps> = ({
                       </label>
                       <input
                         type="text"
-                        required
+                        required={!activeManualMatch}
                         autoComplete="off"
                         spellCheck={false}
                         value={colabCargo}
@@ -4245,7 +4403,7 @@ export const UniversalScannerView: React.FC<UniversalScannerViewProps> = ({
                       </label>
                       <input
                         type="text"
-                        required
+                        required={!activeManualMatch}
                         autoComplete="off"
                         spellCheck={false}
                         list="scanner-cont-nombres-list"
@@ -4277,7 +4435,7 @@ export const UniversalScannerView: React.FC<UniversalScannerViewProps> = ({
                       </label>
                       <input
                         type="text"
-                        required
+                        required={!activeManualMatch}
                         autoComplete="off"
                         spellCheck={false}
                         value={contCedula}
@@ -4377,7 +4535,7 @@ export const UniversalScannerView: React.FC<UniversalScannerViewProps> = ({
                       </label>
                       <input
                         type="text"
-                        required
+                        required={!activeManualMatch}
                         autoComplete="off"
                         spellCheck={false}
                         list="scanner-extra-nombres-list"
@@ -4409,7 +4567,7 @@ export const UniversalScannerView: React.FC<UniversalScannerViewProps> = ({
                       </label>
                       <input
                         type="text"
-                        required
+                        required={!activeManualMatch}
                         autoComplete="off"
                         spellCheck={false}
                         value={extraCedula}
@@ -4617,11 +4775,12 @@ export const UniversalScannerView: React.FC<UniversalScannerViewProps> = ({
                 </button>
                 {(() => {
                   const isNuevoFormValid =
-                    nuevoType === "colaboradores"
+                    Boolean(activeManualMatch) ||
+                    (nuevoType === "colaboradores"
                       ? Boolean(colabNombre.trim() && colabCargo.trim() && colabDepto.trim())
                       : nuevoType === "contratistas"
                       ? Boolean(contNombre.trim() && contCedula.trim() && contEmpresa.trim())
-                      : Boolean(extraNombre.trim() && extraCedula.trim() && extraDependencia.trim());
+                      : Boolean(extraNombre.trim() && extraCedula.trim() && extraDependencia.trim()));
 
                   return (
                     <button
