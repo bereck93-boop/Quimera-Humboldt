@@ -245,7 +245,7 @@ export const PlantaElectricaView: React.FC<PlantaElectricaViewProps> = ({
               <button
                 type="button"
                 onClick={closeModal}
-                disabled={!(respSeguridad.trim() || respIngenieria.trim() || observacion.trim() || tipo !== "Encendido de Planta Eléctrica")}
+                disabled={!(respSeguridad.trim() || respIngenieria.trim() || observacion.trim())}
                 className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1c1d22] hover:bg-[#252830] text-white border border-[#2b2d35] font-bold text-xs sm:text-sm cursor-pointer transition-all shadow-sm disabled:opacity-40 disabled:pointer-events-none"
               >
                 <X className="w-4 h-4 text-red-500 stroke-[2.5]" />

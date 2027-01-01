@@ -1900,7 +1900,6 @@ export const ToyotaView: React.FC<ToyotaViewProps> = ({
                     !(
                       conductor.trim() ||
                       ticket.trim() ||
-                      sentido !== "Subida" ||
                       personas.some((p) => p.trim().length > 0) ||
                       Object.values(slotSearchQuery).some((q) => String(q || "").trim().length > 0)
                     )
