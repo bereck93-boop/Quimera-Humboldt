@@ -38,6 +38,7 @@ import {
 import { showAppToast } from "./SuccessToast";
 import { SectionHeader } from "./SectionHeader";
 import { DeletePinModal } from "./DeletePinModal";
+import { CATALOG_SYNC_EVENT } from "../utils/catalogSync";
 
 interface DepartmentItem {
   id: string;
@@ -237,10 +238,22 @@ export const ToyotaView: React.FC<ToyotaViewProps> = ({
   const [slotSearchQuery, setSlotSearchQuery] = useState<{ [key: number]: string }>({});
   const [forceShowAllSlot, setForceShowAllSlot] = useState<number | null>(null);
 
-  // Lists for autocomplete/datalists loaded from localStorage
+  // Lists for autocomplete/datalists loaded from cloud + localStorage
   const [departamentos, setDepartamentos] = useState<DepartmentItem[]>(getInitialDepartamentos);
   const [empresas, setEmpresas] = useState<DepartmentItem[]>(getInitialContratistasEmpresas);
   const [dependencias, setDependencias] = useState<DepartmentItem[]>(getInitialExtrasDependencias);
+
+  useEffect(() => {
+    const handleSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ catalogId: string; items: DepartmentItem[] }>).detail;
+      if (!detail || !Array.isArray(detail.items)) return;
+      if (detail.catalogId === "departamentos") setDepartamentos(detail.items);
+      if (detail.catalogId === "contratistas_empresas") setEmpresas(detail.items);
+      if (detail.catalogId === "extras_dependencias") setDependencias(detail.items);
+    };
+    window.addEventListener(CATALOG_SYNC_EVENT, handleSync);
+    return () => window.removeEventListener(CATALOG_SYNC_EVENT, handleSync);
+  }, []);
 
   // Modal "REGISTRO GENERAL" state for Persona slot
   const [modalCategory, setModalCategory] = useState<"colaboradores" | "contratistas" | "extras">("colaboradores");

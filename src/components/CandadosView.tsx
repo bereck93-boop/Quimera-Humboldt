@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { Lock, RotateCcw, CheckCircle2, X, Trash2, Edit2, MoreHorizontal, Database, Plus, Check, Calendar, AlertTriangle, Download, Eye } from "lucide-react";
 import { formatMonthSpanish, matchDateFilter, formatDateTime } from "../utils/dateUtils";
 import { exportToExcel } from "../utils/exportUtils";
@@ -9,6 +9,7 @@ import { DeletePinModal } from "./DeletePinModal";
 import { showAppToast } from "./SuccessToast";
 import { EnlaceModal } from "./EnlaceModal";
 import { DirectoryViewerModal } from "./DirectoryViewerModal";
+import { CATALOG_SYNC_EVENT } from "../utils/catalogSync";
 
 interface CandadosViewProps {
   records: CandadoRecord[];
@@ -96,7 +97,18 @@ export const CandadosView: React.FC<CandadosViewProps> = ({
     setIsDownloadModalOpen(false);
     await exportToExcel(listToExport, "Candados_LOTO", "Candados LOTO");
   };
-  const [departamentos] = useState<DepartmentItem[]>(getInitialDepartamentos);
+  const [departamentos, setDepartamentos] = useState<DepartmentItem[]>(getInitialDepartamentos);
+
+  useEffect(() => {
+    const handleSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ catalogId: string; items: DepartmentItem[] }>).detail;
+      if (detail?.catalogId === "departamentos" && Array.isArray(detail.items)) {
+        setDepartamentos(detail.items);
+      }
+    };
+    window.addEventListener(CATALOG_SYNC_EVENT, handleSync);
+    return () => window.removeEventListener(CATALOG_SYNC_EVENT, handleSync);
+  }, []);
   const [modalError, setModalError] = useState<string | null>(null);
   const [errorField, setErrorField] = useState<string | null>(null);
 

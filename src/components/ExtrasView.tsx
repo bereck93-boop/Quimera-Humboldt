@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   Shield,
   LogIn,
@@ -29,7 +29,7 @@ import { SuccessToast, showAppToast } from "./SuccessToast";
 import { formatCedulaNumber } from "./DirectoryModal";
 import { EnlaceModal } from "./EnlaceModal";
 import { DirectoryViewerModal } from "./DirectoryViewerModal";
-import { useMemo } from "react";
+import { CATALOG_SYNC_EVENT } from "../utils/catalogSync";
 
 interface ExtrasViewProps {
   records: ExtraRecord[];
@@ -100,6 +100,17 @@ export const ExtrasView: React.FC<ExtrasViewProps> = ({
   const [isDbViewerOpen, setIsDbViewerOpen] = useState(false);
   const [selectedDirectoryId, setSelectedDirectoryId] = useState("");
   const [dependencias, setDependencias] = useState<DepartmentItem[]>(getInitialExtrasDependencias);
+
+  useEffect(() => {
+    const handleSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ catalogId: string; items: DepartmentItem[] }>).detail;
+      if (detail?.catalogId === "extras_dependencias" && Array.isArray(detail.items)) {
+        setDependencias(detail.items);
+      }
+    };
+    window.addEventListener(CATALOG_SYNC_EVENT, handleSync);
+    return () => window.removeEventListener(CATALOG_SYNC_EVENT, handleSync);
+  }, []);
   const [evidenciaPreview, setEvidenciaPreview] = useState<EvidenciaPreviewTarget | null>(null);
   const [previewPhoto, setPreviewPhoto] = useState<{
     url: string;

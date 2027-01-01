@@ -7,6 +7,7 @@ import { SectionHeader } from "./SectionHeader";
 import { DeletePinModal } from "./DeletePinModal";
 import { AccessPinModal } from "./AccessPinModal";
 import { showAppToast } from "./SuccessToast";
+import { CATALOG_SYNC_EVENT, saveCatalogListToCloud } from "../utils/catalogSync";
 
 interface MaterialDescriptionItem {
   id: string;
@@ -132,14 +133,17 @@ export const GestionMaterialesView: React.FC<GestionMaterialesViewProps> = ({
   const [errorField, setErrorField] = useState<string | null>(null);
   const [descSubError, setDescSubError] = useState<string | null>(null);
 
-  // Save descripciones to localStorage when updated
+  // Listen for cloud catalog updates for materiales_descripciones
   useEffect(() => {
-    try {
-      localStorage.setItem("materiales_descripciones_db", JSON.stringify(descripciones));
-    } catch (e) {
-      console.error("Error saving descripciones to localStorage", e);
-    }
-  }, [descripciones]);
+    const handleSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ catalogId: string; items: MaterialDescriptionItem[] }>).detail;
+      if (detail?.catalogId === "materiales_descripciones" && Array.isArray(detail.items)) {
+        setDescripciones(detail.items);
+      }
+    };
+    window.addEventListener(CATALOG_SYNC_EVENT, handleSync);
+    return () => window.removeEventListener(CATALOG_SYNC_EVENT, handleSync);
+  }, []);
 
   const monthFilteredRecords = React.useMemo(() => {
     if (selectedMonth === "all") return records;
@@ -360,7 +364,9 @@ export const GestionMaterialesView: React.FC<GestionMaterialesViewProps> = ({
       texto: textUpper,
       categoria: newDescCategoria,
     };
-    setDescripciones((prev) => [newItem, ...prev]);
+    const nextList = [newItem, ...descripciones];
+    setDescripciones(nextList);
+    void saveCatalogListToCloud("materiales_descripciones", nextList);
     setNewDescTexto("");
     showAppToast({
       title: "Descripción agregada",
@@ -371,7 +377,9 @@ export const GestionMaterialesView: React.FC<GestionMaterialesViewProps> = ({
   };
 
   const handleDeleteDescItem = (id: string) => {
-    setDescripciones((prev) => prev.filter((d) => d.id !== id));
+    const nextList = descripciones.filter((d) => d.id !== id);
+    setDescripciones(nextList);
+    void saveCatalogListToCloud("materiales_descripciones", nextList);
   };
 
   // Filter descriptions by currently selected Sentido (Ingreso / Egreso) + Ambos

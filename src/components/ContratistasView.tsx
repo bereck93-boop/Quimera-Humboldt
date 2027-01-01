@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import {
   Shield,
   LogIn,
@@ -29,6 +29,7 @@ import { SuccessToast, showAppToast } from "./SuccessToast";
 import { formatCedulaNumber } from "./DirectoryModal";
 import { EnlaceModal } from "./EnlaceModal";
 import { DirectoryViewerModal } from "./DirectoryViewerModal";
+import { CATALOG_SYNC_EVENT } from "../utils/catalogSync";
 
 interface ContratistasViewProps {
   records: ContratistaRecord[];
@@ -88,6 +89,17 @@ export const ContratistasView: React.FC<ContratistasViewProps> = ({
   const [modalError, setModalError] = useState<string | null>(null);
   const [errorField, setErrorField] = useState<string | null>(null);
   const [empresas, setEmpresas] = useState<DepartmentItem[]>(getInitialContratistasEmpresas);
+
+  useEffect(() => {
+    const handleSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ catalogId: string; items: DepartmentItem[] }>).detail;
+      if (detail?.catalogId === "contratistas_empresas" && Array.isArray(detail.items)) {
+        setEmpresas(detail.items);
+      }
+    };
+    window.addEventListener(CATALOG_SYNC_EVENT, handleSync);
+    return () => window.removeEventListener(CATALOG_SYNC_EVENT, handleSync);
+  }, []);
   const [editingRecord, setEditingRecord] = useState<ContratistaRecord | null>(null);
   const [pendingEditRecord, setPendingEditRecord] = useState<ContratistaRecord | null>(null);
   const [statusMenuTarget, setStatusMenuTarget] = useState<{

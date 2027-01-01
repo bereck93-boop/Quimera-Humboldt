@@ -1,17 +1,32 @@
 import React, { useState, useEffect } from "react";
-import { KeyRound, Save, Check } from "lucide-react";
+import { KeyRound, Check, UserPlus, Trash2, Users } from "lucide-react";
 import { MasterConfig } from "../types";
 import { showAppToast } from "./SuccessToast";
+
+export interface AuthorizedUserEntry {
+  email: string;
+  addedBy?: string;
+  timestamp: number;
+}
 
 interface MasterViewProps {
   config: MasterConfig;
   onSaveConfig: (cfg: MasterConfig, actionDesc?: string) => Promise<void>;
+  isAdminUser?: boolean;
+  currentUserEmail?: string | null;
+  authorizedUsers?: AuthorizedUserEntry[];
+  onAddAuthorizedUser?: (email: string) => Promise<void>;
+  onRemoveAuthorizedUser?: (email: string) => Promise<void>;
 }
 
 export const MasterView: React.FC<MasterViewProps> = ({
   config,
-  auditoria,
   onSaveConfig,
+  isAdminUser = false,
+  currentUserEmail,
+  authorizedUsers = [],
+  onAddAuthorizedUser,
+  onRemoveAuthorizedUser,
 }) => {
   const [formData, setFormData] = useState<MasterConfig>({
     claveMaster: "VALQUIRIA",
@@ -27,6 +42,8 @@ export const MasterView: React.FC<MasterViewProps> = ({
 
   const [isSaving, setIsSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [newAuthEmail, setNewAuthEmail] = useState("");
+  const [isAddingEmail, setIsAddingEmail] = useState(false);
 
   // Synchronize when config loads from Firestore
   useEffect(() => {
@@ -98,6 +115,28 @@ export const MasterView: React.FC<MasterViewProps> = ({
       console.error("Error al guardar contraseñas:", err);
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleAddEmailSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onAddAuthorizedUser) return;
+    const clean = newAuthEmail.trim().toLowerCase();
+    if (!clean || !/^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(clean)) {
+      showAppToast({
+        title: "Correo inválido",
+        detail: "Ingrese un correo electrónico válido (ej: operador@gmail.com)",
+        moduleLabel: "MASTER",
+        type: "error",
+      });
+      return;
+    }
+    setIsAddingEmail(true);
+    try {
+      await onAddAuthorizedUser(clean);
+      setNewAuthEmail("");
+    } finally {
+      setIsAddingEmail(false);
     }
   };
 
@@ -252,7 +291,87 @@ export const MasterView: React.FC<MasterViewProps> = ({
         </form>
       </div>
 
+      {/* Multi-device Google Authorized Accounts Card (Admin Only) */}
+      {isAdminUser && (
+        <div className="max-w-2xl mx-auto bg-gray-100 border border-gray-200 rounded-2xl p-6 shadow-xs space-y-4">
+          <div className="flex items-center gap-2.5 border-b border-gray-200 pb-3">
+            <Users className="w-5 h-5 text-black shrink-0" />
+            <div>
+              <h2 className="text-base font-bold text-black tracking-wide">
+                Cuentas Google Autorizadas (Multidispositivo)
+              </h2>
+              <p className="text-xs text-gray-800">
+                Agregue los correos de Google de otros dispositivos o guardias para darles acceso en tiempo real.
+              </p>
+            </div>
+          </div>
 
+          <form onSubmit={handleAddEmailSubmit} className="flex flex-col sm:flex-row gap-2 text-xs">
+            <input
+              type="email"
+              required
+              value={newAuthEmail}
+              onChange={(e) => setNewAuthEmail(e.target.value)}
+              placeholder="correo.operador@gmail.com"
+              className="flex-1 bg-white border border-gray-300 text-black rounded-xl px-4 py-2.5 font-mono focus:outline-none focus:border-black"
+            />
+            <button
+              type="submit"
+              disabled={isAddingEmail || !newAuthEmail.trim()}
+              className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#1c1d22] hover:bg-[#252830] text-white border border-[#2b2d35] font-bold cursor-pointer disabled:opacity-40 transition-all shrink-0"
+            >
+              <UserPlus className="w-4 h-4 text-emerald-400" />
+              <span>{isAddingEmail ? "Autorizando..." : "Autorizar Correo"}</span>
+            </button>
+          </form>
+
+          <div className="space-y-2 text-xs">
+            <div className="flex items-center justify-between bg-white border border-gray-200 rounded-xl px-4 py-2.5">
+              <div>
+                <p className="font-mono font-bold text-black">
+                  bereck93@gmail.com
+                  {currentUserEmail?.toLowerCase() === "bereck93@gmail.com" && " (Tú)"}
+                </p>
+                <p className="text-[11px] text-gray-600">Administrador Principal</p>
+              </div>
+              <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-lg">
+                Permanente
+              </span>
+            </div>
+
+            {authorizedUsers
+              .filter((u) => u.email.toLowerCase() !== "bereck93@gmail.com")
+              .map((user) => (
+                <div
+                  key={user.email}
+                  className="flex items-center justify-between bg-white border border-gray-200 rounded-xl px-4 py-2.5"
+                >
+                  <div className="min-w-0 pr-3">
+                    <p className="font-mono font-semibold text-black truncate">
+                      {user.email}
+                      {currentUserEmail?.toLowerCase() === user.email.toLowerCase() && " (Tú)"}
+                    </p>
+                    {user.addedBy && (
+                      <p className="text-[11px] text-gray-600 truncate">
+                        Autorizado por {user.addedBy}
+                      </p>
+                    )}
+                  </div>
+                  {onRemoveAuthorizedUser && (
+                    <button
+                      type="button"
+                      onClick={() => onRemoveAuthorizedUser(user.email)}
+                      className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 border border-transparent hover:border-red-200 cursor-pointer transition-colors shrink-0"
+                      title="Revocar acceso"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

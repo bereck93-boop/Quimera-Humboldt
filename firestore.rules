@@ -1,7 +1,769 @@
+rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
+    }
+
+    // =====================================================================
+    // Global Hardened Primitives
+    // =====================================================================
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailId(email) {
+      return email is string && email.size() >= 5 && email.size() <= 254 && email.matches('^[^@\\s/]+@[^@\\s/]+\\.[^@\\s/]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.email.lower() == 'bereck93@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isAuthorizedOperator() {
+      return isAdmin() || (
+        isSignedIn() &&
+        request.auth.token.email != null &&
+        exists(/databases/$(database)/documents/authorized_users/$(request.auth.token.email.lower()))
+      );
+    }
+
+    function isOptionalStr(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isRequiredStr(data, field, maxLen) {
+      return field in data && data[field] is string && data[field].size() > 0 && data[field].size() <= maxLen;
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] == null || data[field] is bool;
+    }
+
+    function isOptionalNum(data, field) {
+      return !(field in data) || data[field] == null || ((data[field] is int || data[field] is float) && data[field] >= 0);
+    }
+
+    function isValidTimestampNum(data, field) {
+      return field in data && (data[field] is int || data[field] is float) && data[field] > 0;
+    }
+
+    function isValidAuthorOnCreate(data) {
+      return !('createdByUid' in data) || (data.createdByUid is string && data.createdByUid.size() <= 128 && data.createdByUid == request.auth.uid);
+    }
+
+    function isImmutableAuditMeta() {
+      return (!('createdByUid' in existing())
+          ? !('createdByUid' in incoming())
+          : ('createdByUid' in incoming()) && incoming().createdByUid == existing().createdByUid) &&
+        (!('createdAt' in existing())
+          ? (!('createdAt' in incoming()) || incoming().createdAt == null || incoming().createdAt is int || incoming().createdAt is float)
+          : ('createdAt' in incoming()) && incoming().createdAt == existing().createdAt);
+    }
+
+    // =====================================================================
+    // Validation Blueprints (Anti-Update-Gap)
+    // =====================================================================
+    function isValidColaborador(data) {
+      return data.keys().hasAll(['nombreApellido', 'fechaHora', 'estatus', 'timestamp']) &&
+        data.keys().hasOnly([
+          'id', 'nombreApellido', 'cargo', 'departamento', 'telefono', 'fechaIngreso',
+          'fechaHora', 'fechaHoraIngreso', 'fechaHoraEgreso', 'estatus', 'subEstatus',
+          'cedula', 'fotoUrl', 'evidenciaFotoUrl', 'evidenciaDocumentoUrl',
+          'evidenciaEgresoFotoUrl', 'evidenciaEgresoDocumentoUrl', 'tipoRegistro',
+          'observacion', 'timestamp', 'createdAt', 'updatedAt', 'isDeleted', 'deletedAt', 'createdByUid'
+        ]) &&
+        isOptionalStr(data, 'id', 128) &&
+        isRequiredStr(data, 'nombreApellido', 200) &&
+        isOptionalStr(data, 'cargo', 160) &&
+        isOptionalStr(data, 'departamento', 160) &&
+        isOptionalStr(data, 'telefono', 40) &&
+        isOptionalStr(data, 'fechaIngreso', 40) &&
+        isRequiredStr(data, 'fechaHora', 80) &&
+        isOptionalStr(data, 'fechaHoraIngreso', 80) &&
+        isOptionalStr(data, 'fechaHoraEgreso', 80) &&
+        data.estatus in ['Pernocta', 'Activo', 'Egresado'] &&
+        isOptionalStr(data, 'subEstatus', 120) &&
+        isOptionalStr(data, 'cedula', 40) &&
+        isOptionalStr(data, 'fotoUrl', 450000) &&
+        isOptionalStr(data, 'evidenciaFotoUrl', 450000) &&
+        isOptionalStr(data, 'evidenciaDocumentoUrl', 450000) &&
+        isOptionalStr(data, 'evidenciaEgresoFotoUrl', 450000) &&
+        isOptionalStr(data, 'evidenciaEgresoDocumentoUrl', 450000) &&
+        (!( 'tipoRegistro' in data ) || data.tipoRegistro in ['ingreso', 'egreso']) &&
+        isOptionalStr(data, 'observacion', 1000) &&
+        isValidTimestampNum(data, 'timestamp') &&
+        isOptionalNum(data, 'createdAt') &&
+        isOptionalNum(data, 'updatedAt') &&
+        isOptionalBool(data, 'isDeleted') &&
+        isOptionalStr(data, 'deletedAt', 80);
+    }
+
+    function isValidContratista(data) {
+      return data.keys().hasAll(['nombreApellido', 'fechaHora', 'estatus', 'timestamp']) &&
+        data.keys().hasOnly([
+          'id', 'nombreApellido', 'cedula', 'empresa', 'observacion',
+          'fechaHora', 'fechaHoraIngreso', 'fechaHoraEgreso', 'estatus',
+          'fotoUrl', 'evidenciaFotoUrl', 'evidenciaDocumentoUrl',
+          'evidenciaEgresoFotoUrl', 'evidenciaEgresoDocumentoUrl', 'tipoRegistro',
+          'timestamp', 'createdAt', 'updatedAt', 'isDeleted', 'deletedAt', 'createdByUid'
+        ]) &&
+        isOptionalStr(data, 'id', 128) &&
+        isRequiredStr(data, 'nombreApellido', 200) &&
+        isOptionalStr(data, 'cedula', 40) &&
+        isOptionalStr(data, 'empresa', 200) &&
+        isOptionalStr(data, 'observacion', 1000) &&
+        isRequiredStr(data, 'fechaHora', 80) &&
+        isOptionalStr(data, 'fechaHoraIngreso', 80) &&
+        isOptionalStr(data, 'fechaHoraEgreso', 80) &&
+        data.estatus in ['Pernocta', 'Activo', 'Egresado'] &&
+        isOptionalStr(data, 'fotoUrl', 450000) &&
+        isOptionalStr(data, 'evidenciaFotoUrl', 450000) &&
+        isOptionalStr(data, 'evidenciaDocumentoUrl', 450000) &&
+        isOptionalStr(data, 'evidenciaEgresoFotoUrl', 450000) &&
+        isOptionalStr(data, 'evidenciaEgresoDocumentoUrl', 450000) &&
+        (!( 'tipoRegistro' in data ) || data.tipoRegistro in ['ingreso', 'egreso']) &&
+        isValidTimestampNum(data, 'timestamp') &&
+        isOptionalNum(data, 'createdAt') &&
+        isOptionalNum(data, 'updatedAt') &&
+        isOptionalBool(data, 'isDeleted') &&
+        isOptionalStr(data, 'deletedAt', 80);
+    }
+
+    function isValidExtra(data) {
+      return data.keys().hasAll(['nombreApellido', 'fechaHora', 'estatus', 'timestamp']) &&
+        data.keys().hasOnly([
+          'id', 'nombreApellido', 'cedula', 'dependencia', 'observacion',
+          'fechaHora', 'fechaHoraIngreso', 'fechaHoraEgreso', 'estatus',
+          'fotoUrl', 'evidenciaFotoUrl', 'evidenciaDocumentoUrl',
+          'evidenciaEgresoFotoUrl', 'evidenciaEgresoDocumentoUrl', 'tipoRegistro',
+          'timestamp', 'createdAt', 'updatedAt', 'isDeleted', 'deletedAt', 'createdByUid'
+        ]) &&
+        isOptionalStr(data, 'id', 128) &&
+        isRequiredStr(data, 'nombreApellido', 200) &&
+        isOptionalStr(data, 'cedula', 40) &&
+        isOptionalStr(data, 'dependencia', 200) &&
+        isOptionalStr(data, 'observacion', 1000) &&
+        isRequiredStr(data, 'fechaHora', 80) &&
+        isOptionalStr(data, 'fechaHoraIngreso', 80) &&
+        isOptionalStr(data, 'fechaHoraEgreso', 80) &&
+        data.estatus in ['Pernocta', 'Activo', 'Egresado'] &&
+        isOptionalStr(data, 'fotoUrl', 450000) &&
+        isOptionalStr(data, 'evidenciaFotoUrl', 450000) &&
+        isOptionalStr(data, 'evidenciaDocumentoUrl', 450000) &&
+        isOptionalStr(data, 'evidenciaEgresoFotoUrl', 450000) &&
+        isOptionalStr(data, 'evidenciaEgresoDocumentoUrl', 450000) &&
+        (!( 'tipoRegistro' in data ) || data.tipoRegistro in ['ingreso', 'egreso']) &&
+        isValidTimestampNum(data, 'timestamp') &&
+        isOptionalNum(data, 'createdAt') &&
+        isOptionalNum(data, 'updatedAt') &&
+        isOptionalBool(data, 'isDeleted') &&
+        isOptionalStr(data, 'deletedAt', 80);
+    }
+
+    function isValidToyota(data) {
+      return data.keys().hasAll(['fechaHora', 'conductor', 'sentido', 'timestamp']) &&
+        data.keys().hasOnly([
+          'id', 'fechaHora', 'fecha', 'hora', 'conductor', 'sentido', 'ticket', 'pax', 'personas',
+          'persona1', 'persona2', 'persona3', 'persona4', 'persona5', 'persona6',
+          'persona7', 'persona8', 'persona9', 'persona10', 'persona11', 'persona12',
+          'observacion', 'timestamp', 'createdAt', 'updatedAt', 'isDeleted', 'deletedAt', 'createdByUid'
+        ]) &&
+        isOptionalStr(data, 'id', 128) &&
+        isRequiredStr(data, 'fechaHora', 80) &&
+        isOptionalStr(data, 'fecha', 40) &&
+        isOptionalStr(data, 'hora', 40) &&
+        isRequiredStr(data, 'conductor', 200) &&
+        data.sentido in ['Subida', 'Bajada', 'Traslado General'] &&
+        isOptionalStr(data, 'ticket', 80) &&
+        isOptionalNum(data, 'pax') &&
+        (!( 'personas' in data ) || (data.personas is list && data.personas.size() <= 30 && (data.personas.size() == 0 || data.personas[0] is string))) &&
+        isOptionalStr(data, 'persona1', 200) &&
+        isOptionalStr(data, 'persona2', 200) &&
+        isOptionalStr(data, 'persona3', 200) &&
+        isOptionalStr(data, 'persona4', 200) &&
+        isOptionalStr(data, 'persona5', 200) &&
+        isOptionalStr(data, 'persona6', 200) &&
+        isOptionalStr(data, 'persona7', 200) &&
+        isOptionalStr(data, 'persona8', 200) &&
+        isOptionalStr(data, 'persona9', 200) &&
+        isOptionalStr(data, 'persona10', 200) &&
+        isOptionalStr(data, 'persona11', 200) &&
+        isOptionalStr(data, 'persona12', 200) &&
+        isOptionalStr(data, 'observacion', 1000) &&
+        isValidTimestampNum(data, 'timestamp') &&
+        isOptionalNum(data, 'createdAt') &&
+        isOptionalNum(data, 'updatedAt') &&
+        isOptionalBool(data, 'isDeleted') &&
+        isOptionalStr(data, 'deletedAt', 80);
+    }
+
+    function isValidVirdCard(data) {
+      return data.keys().hasAll(['codigo', 'nombreApellido', 'fechaHora', 'estatus', 'timestamp']) &&
+        data.keys().hasOnly([
+          'id', 'responsableEntrega', 'codigo', 'nombreApellido', 'departamento',
+          'fechaHora', 'estatus', 'fechaRecepcion', 'responsableRecepcion',
+          'timestamp', 'createdAt', 'updatedAt', 'isDeleted', 'deletedAt', 'createdByUid'
+        ]) &&
+        isOptionalStr(data, 'id', 128) &&
+        isOptionalStr(data, 'responsableEntrega', 200) &&
+        isRequiredStr(data, 'codigo', 80) &&
+        isRequiredStr(data, 'nombreApellido', 200) &&
+        isOptionalStr(data, 'departamento', 160) &&
+        isRequiredStr(data, 'fechaHora', 80) &&
+        data.estatus in ['Entregado', 'Recibido'] &&
+        isOptionalStr(data, 'fechaRecepcion', 80) &&
+        isOptionalStr(data, 'responsableRecepcion', 200) &&
+        isValidTimestampNum(data, 'timestamp') &&
+        isOptionalNum(data, 'createdAt') &&
+        isOptionalNum(data, 'updatedAt') &&
+        isOptionalBool(data, 'isDeleted') &&
+        isOptionalStr(data, 'deletedAt', 80);
+    }
+
+    function isValidPlantaElectrica(data) {
+      return data.keys().hasAll(['fechaHora', 'tipo', 'timestamp']) &&
+        data.keys().hasOnly([
+          'id', 'fechaHora', 'tipo', 'respSeguridad', 'respIngenieria', 'observacion',
+          'timestamp', 'createdAt', 'updatedAt', 'isDeleted', 'deletedAt', 'createdByUid'
+        ]) &&
+        isOptionalStr(data, 'id', 128) &&
+        isRequiredStr(data, 'fechaHora', 80) &&
+        data.tipo in ['Encendido de Planta Eléctrica', 'Apagado de Planta Eléctrica', 'Flickeo'] &&
+        isOptionalStr(data, 'respSeguridad', 200) &&
+        isOptionalStr(data, 'respIngenieria', 200) &&
+        isOptionalStr(data, 'observacion', 1000) &&
+        isValidTimestampNum(data, 'timestamp') &&
+        isOptionalNum(data, 'createdAt') &&
+        isOptionalNum(data, 'updatedAt') &&
+        isOptionalBool(data, 'isDeleted') &&
+        isOptionalStr(data, 'deletedAt', 80);
+    }
+
+    function isValidGestionMateriales(data) {
+      return data.keys().hasAll(['fechaHora', 'conductor', 'descripcion', 'sentido', 'timestamp']) &&
+        data.keys().hasOnly([
+          'id', 'fechaHora', 'conductor', 'vehiculo', 'descripcion', 'sentido',
+          'responsable', 'observacion', 'guiaPase', 'fotoUrl',
+          'timestamp', 'createdAt', 'updatedAt', 'isDeleted', 'deletedAt', 'createdByUid'
+        ]) &&
+        isOptionalStr(data, 'id', 128) &&
+        isRequiredStr(data, 'fechaHora', 80) &&
+        isRequiredStr(data, 'conductor', 200) &&
+        isOptionalStr(data, 'vehiculo', 120) &&
+        isRequiredStr(data, 'descripcion', 1000) &&
+        data.sentido in ['Ingreso', 'Egreso'] &&
+        isOptionalStr(data, 'responsable', 200) &&
+        isOptionalStr(data, 'observacion', 1000) &&
+        isOptionalStr(data, 'guiaPase', 120) &&
+        isOptionalStr(data, 'fotoUrl', 450000) &&
+        isValidTimestampNum(data, 'timestamp') &&
+        isOptionalNum(data, 'createdAt') &&
+        isOptionalNum(data, 'updatedAt') &&
+        isOptionalBool(data, 'isDeleted') &&
+        isOptionalStr(data, 'deletedAt', 80);
+    }
+
+    function isValidCombustible(data) {
+      return data.keys().hasAll(['tipoCombustible', 'fechaHora', 'tipoTransaccion', 'cantidad', 'timestamp']) &&
+        data.keys().hasOnly([
+          'id', 'tipoCombustible', 'fecha', 'hora', 'fechaHora', 'tipoTransaccion',
+          'responsable', 'cantidad', 'conductor', 'departamento', 'reporta', 'observacion',
+          'timestamp', 'createdAt', 'updatedAt', 'isDeleted', 'deletedAt', 'createdByUid'
+        ]) &&
+        isOptionalStr(data, 'id', 128) &&
+        data.tipoCombustible in ['Gasolina', 'Gasoil'] &&
+        isOptionalStr(data, 'fecha', 40) &&
+        isOptionalStr(data, 'hora', 40) &&
+        isRequiredStr(data, 'fechaHora', 80) &&
+        isRequiredStr(data, 'tipoTransaccion', 120) &&
+        isOptionalStr(data, 'responsable', 200) &&
+        (data.cantidad is int || data.cantidad is float) && data.cantidad >= 0 && data.cantidad <= 1000000 &&
+        isOptionalStr(data, 'conductor', 200) &&
+        isOptionalStr(data, 'departamento', 160) &&
+        isOptionalStr(data, 'reporta', 200) &&
+        isOptionalStr(data, 'observacion', 1000) &&
+        isValidTimestampNum(data, 'timestamp') &&
+        isOptionalNum(data, 'createdAt') &&
+        isOptionalNum(data, 'updatedAt') &&
+        isOptionalBool(data, 'isDeleted') &&
+        isOptionalStr(data, 'deletedAt', 80);
+    }
+
+    function isValidRecorrido(data) {
+      return data.keys().hasAll(['categoria', 'responsable', 'fechaHora', 'detalles', 'timestamp']) &&
+        data.keys().hasOnly([
+          'id', 'categoria', 'responsable', 'fecha', 'hora', 'fechaHora', 'detalles',
+          'whatsappText', 'startTime', 'closeTime', 'photos',
+          'timestamp', 'createdAt', 'updatedAt', 'isDeleted', 'deletedAt', 'createdByUid'
+        ]) &&
+        isOptionalStr(data, 'id', 128) &&
+        data.categoria in ['TORRE', 'SALONES', 'AREAS COMUNES', 'EXTERNO'] &&
+        isRequiredStr(data, 'responsable', 200) &&
+        isOptionalStr(data, 'fecha', 40) &&
+        isOptionalStr(data, 'hora', 40) &&
+        isRequiredStr(data, 'fechaHora', 80) &&
+        data.detalles is list && data.detalles.size() <= 100 &&
+        (data.detalles.size() == 0 || data.detalles[0] is map) &&
+        isOptionalStr(data, 'whatsappText', 10000) &&
+        isOptionalStr(data, 'startTime', 80) &&
+        isOptionalStr(data, 'closeTime', 80) &&
+        (!( 'photos' in data ) || (data.photos is list && data.photos.size() <= 30 && (data.photos.size() == 0 || data.photos[0] is string))) &&
+        isValidTimestampNum(data, 'timestamp') &&
+        isOptionalNum(data, 'createdAt') &&
+        isOptionalNum(data, 'updatedAt') &&
+        isOptionalBool(data, 'isDeleted') &&
+        isOptionalStr(data, 'deletedAt', 80);
+    }
+
+    function isValidHabitacion(data) {
+      return data.keys().hasAll(['habitacion', 'piso', 'responsable', 'fechaHora', 'detalles', 'timestamp']) &&
+        data.keys().hasOnly([
+          'id', 'habitacion', 'piso', 'responsable', 'responsableAmaDeLlaves',
+          'fecha', 'hora', 'fechaHora', 'detalles', 'whatsappText', 'startTime', 'photos',
+          'timestamp', 'createdAt', 'updatedAt', 'isDeleted', 'deletedAt', 'createdByUid'
+        ]) &&
+        isOptionalStr(data, 'id', 128) &&
+        isRequiredStr(data, 'habitacion', 40) &&
+        (data.piso is int || data.piso is float) && data.piso >= 1 && data.piso <= 50 &&
+        isRequiredStr(data, 'responsable', 200) &&
+        isOptionalStr(data, 'responsableAmaDeLlaves', 200) &&
+        isOptionalStr(data, 'fecha', 40) &&
+        isOptionalStr(data, 'hora', 40) &&
+        isRequiredStr(data, 'fechaHora', 80) &&
+        data.detalles is list && data.detalles.size() <= 100 &&
+        (data.detalles.size() == 0 || data.detalles[0] is map) &&
+        isOptionalStr(data, 'whatsappText', 10000) &&
+        isOptionalStr(data, 'startTime', 80) &&
+        (!( 'photos' in data ) || (data.photos is list && data.photos.size() <= 30 && (data.photos.size() == 0 || data.photos[0] is string))) &&
+        isValidTimestampNum(data, 'timestamp') &&
+        isOptionalNum(data, 'createdAt') &&
+        isOptionalNum(data, 'updatedAt') &&
+        isOptionalBool(data, 'isDeleted') &&
+        isOptionalStr(data, 'deletedAt', 80);
+    }
+
+    function isValidRadio(data) {
+      return data.keys().hasAll(['numeroRadio', 'nombreApellido', 'fechaHora', 'estatus', 'timestamp']) &&
+        data.keys().hasOnly([
+          'id', 'responsableEntrega', 'serialRadio', 'numeroRadio', 'nombreApellido',
+          'departamento', 'fechaHora', 'estatus', 'fechaRecepcion', 'responsableRecepcion',
+          'timestamp', 'createdAt', 'updatedAt', 'isDeleted', 'deletedAt', 'createdByUid'
+        ]) &&
+        isOptionalStr(data, 'id', 128) &&
+        isOptionalStr(data, 'responsableEntrega', 200) &&
+        isOptionalStr(data, 'serialRadio', 120) &&
+        isRequiredStr(data, 'numeroRadio', 80) &&
+        isRequiredStr(data, 'nombreApellido', 200) &&
+        isOptionalStr(data, 'departamento', 160) &&
+        isRequiredStr(data, 'fechaHora', 80) &&
+        data.estatus in ['Entregado', 'Recibido'] &&
+        isOptionalStr(data, 'fechaRecepcion', 80) &&
+        isOptionalStr(data, 'responsableRecepcion', 200) &&
+        isValidTimestampNum(data, 'timestamp') &&
+        isOptionalNum(data, 'createdAt') &&
+        isOptionalNum(data, 'updatedAt') &&
+        isOptionalBool(data, 'isDeleted') &&
+        isOptionalStr(data, 'deletedAt', 80);
+    }
+
+    function isValidCandado(data) {
+      return data.keys().hasAll(['numCandado', 'nombreApellido', 'fechaHora', 'estatus', 'timestamp']) &&
+        data.keys().hasOnly([
+          'id', 'responsableEntrega', 'numCandado', 'nombreApellido', 'departamento',
+          'fechaHora', 'estatus', 'fechaRecepcion', 'responsableRecepcion',
+          'timestamp', 'createdAt', 'updatedAt', 'isDeleted', 'deletedAt', 'createdByUid'
+        ]) &&
+        isOptionalStr(data, 'id', 128) &&
+        isOptionalStr(data, 'responsableEntrega', 200) &&
+        isRequiredStr(data, 'numCandado', 80) &&
+        isRequiredStr(data, 'nombreApellido', 200) &&
+        isOptionalStr(data, 'departamento', 160) &&
+        isRequiredStr(data, 'fechaHora', 80) &&
+        data.estatus in ['Entregado', 'Recibido'] &&
+        isOptionalStr(data, 'fechaRecepcion', 80) &&
+        isOptionalStr(data, 'responsableRecepcion', 200) &&
+        isValidTimestampNum(data, 'timestamp') &&
+        isOptionalNum(data, 'createdAt') &&
+        isOptionalNum(data, 'updatedAt') &&
+        isOptionalBool(data, 'isDeleted') &&
+        isOptionalStr(data, 'deletedAt', 80);
+    }
+
+    function isValidDirectoryItem(data) {
+      return data.keys().hasAll(['timestamp']) &&
+        data.keys().hasOnly([
+          'id', 'nombre', 'cedula', 'cargo', 'departamento', 'telefono', 'fechaIngreso',
+          'empresa', 'dependencia', 'serialRadio', 'numeroRadio', 'numCandado', 'codigo',
+          'clave', 'fotoUrl', 'observacion', 'timestamp', 'createdAt', 'updatedAt',
+          'isDeleted', 'deletedAt', 'createdByUid'
+        ]) &&
+        isOptionalStr(data, 'id', 128) &&
+        isOptionalStr(data, 'nombre', 200) &&
+        isOptionalStr(data, 'cedula', 40) &&
+        isOptionalStr(data, 'cargo', 160) &&
+        isOptionalStr(data, 'departamento', 160) &&
+        isOptionalStr(data, 'telefono', 40) &&
+        isOptionalStr(data, 'fechaIngreso', 40) &&
+        isOptionalStr(data, 'empresa', 200) &&
+        isOptionalStr(data, 'dependencia', 200) &&
+        isOptionalStr(data, 'serialRadio', 120) &&
+        isOptionalStr(data, 'numeroRadio', 80) &&
+        isOptionalStr(data, 'numCandado', 80) &&
+        isOptionalStr(data, 'codigo', 80) &&
+        isOptionalStr(data, 'clave', 80) &&
+        isOptionalStr(data, 'fotoUrl', 450000) &&
+        isOptionalStr(data, 'observacion', 1000) &&
+        isValidTimestampNum(data, 'timestamp') &&
+        isOptionalNum(data, 'createdAt') &&
+        isOptionalNum(data, 'updatedAt') &&
+        isOptionalBool(data, 'isDeleted') &&
+        isOptionalStr(data, 'deletedAt', 80);
+    }
+
+    function isValidMasterConfig(data) {
+      return data.keys().hasAll(['claveMaster']) &&
+        data.keys().hasOnly([
+          'claveMaster', 'claveAccesoApp', 'claveBorrarDatos', 'claveDescargarDatos',
+          'claveRecorridos', 'claveEditar', 'claveBaseDatos', 'claveResidual',
+          'claveHistorial', 'claveQrRecorridos', 'updatedAt', 'updatedByUid'
+        ]) &&
+        isRequiredStr(data, 'claveMaster', 80) &&
+        isOptionalStr(data, 'claveAccesoApp', 80) &&
+        isOptionalStr(data, 'claveBorrarDatos', 80) &&
+        isOptionalStr(data, 'claveDescargarDatos', 80) &&
+        isOptionalStr(data, 'claveRecorridos', 80) &&
+        isOptionalStr(data, 'claveEditar', 80) &&
+        isOptionalStr(data, 'claveBaseDatos', 80) &&
+        isOptionalStr(data, 'claveResidual', 80) &&
+        isOptionalStr(data, 'claveHistorial', 80) &&
+        isOptionalStr(data, 'claveQrRecorridos', 80) &&
+        isOptionalNum(data, 'updatedAt') &&
+        isOptionalStr(data, 'updatedByUid', 128);
+    }
+
+    function isValidAuditoria(data) {
+      return data.keys().hasAll(['fechaHora', 'accionRealizada', 'timestamp']) &&
+        data.keys().hasOnly(['id', 'fechaHora', 'accionRealizada', 'usuario', 'timestamp', 'createdAt', 'createdByUid']) &&
+        isOptionalStr(data, 'id', 128) &&
+        isRequiredStr(data, 'fechaHora', 80) &&
+        isRequiredStr(data, 'accionRealizada', 500) &&
+        isOptionalStr(data, 'usuario', 200) &&
+        isValidTimestampNum(data, 'timestamp') &&
+        isOptionalNum(data, 'createdAt');
+    }
+
+    function isValidCatalogList(data) {
+      return data.keys().hasAll(['items']) &&
+        data.keys().hasOnly(['id', 'items', 'updatedAt', 'updatedByUid']) &&
+        isOptionalStr(data, 'id', 128) &&
+        data.items is list && data.items.size() <= 500 &&
+        (data.items.size() == 0 || data.items[0] is map) &&
+        isOptionalNum(data, 'updatedAt') &&
+        isOptionalStr(data, 'updatedByUid', 128);
+    }
+
+    function isValidAuthorizedUser(data) {
+      return data.keys().hasAll(['email', 'timestamp']) &&
+        data.keys().hasOnly(['email', 'addedBy', 'timestamp']) &&
+        isRequiredStr(data, 'email', 254) &&
+        isOptionalStr(data, 'addedBy', 254) &&
+        isValidTimestampNum(data, 'timestamp');
+    }
+
+    // =====================================================================
+    // Operational Collections
+    // =====================================================================
+    match /colaboradores/{recordId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(recordId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(recordId) && isValidColaborador(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(recordId) && isValidColaborador(incoming()) && isImmutableAuditMeta() && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['estatus', 'subEstatus', 'fechaHoraIngreso', 'fechaHoraEgreso', 'evidenciaEgresoFotoUrl', 'evidenciaEgresoDocumentoUrl', 'tipoRegistro', 'observacion', 'updatedAt']) ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['nombreApellido', 'cargo', 'departamento', 'telefono', 'fechaIngreso', 'cedula', 'observacion', 'estatus', 'subEstatus', 'fechaHora', 'fechaHoraIngreso', 'fechaHoraEgreso', 'fotoUrl', 'evidenciaFotoUrl', 'evidenciaDocumentoUrl', 'evidenciaEgresoFotoUrl', 'evidenciaEgresoDocumentoUrl', 'tipoRegistro', 'updatedAt', 'timestamp', 'isDeleted', 'deletedAt'])
+      );
+      allow delete: if isValidId(recordId) && isAuthorizedOperator();
+    }
+
+    match /contratistas/{recordId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(recordId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(recordId) && isValidContratista(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(recordId) && isValidContratista(incoming()) && isImmutableAuditMeta() && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['estatus', 'fechaHoraIngreso', 'fechaHoraEgreso', 'evidenciaEgresoFotoUrl', 'evidenciaEgresoDocumentoUrl', 'tipoRegistro', 'observacion', 'updatedAt']) ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['nombreApellido', 'cedula', 'empresa', 'observacion', 'estatus', 'fechaHora', 'fechaHoraIngreso', 'fechaHoraEgreso', 'fotoUrl', 'evidenciaFotoUrl', 'evidenciaDocumentoUrl', 'evidenciaEgresoFotoUrl', 'evidenciaEgresoDocumentoUrl', 'tipoRegistro', 'updatedAt', 'timestamp', 'isDeleted', 'deletedAt'])
+      );
+      allow delete: if isValidId(recordId) && isAuthorizedOperator();
+    }
+
+    match /extras/{recordId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(recordId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(recordId) && isValidExtra(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(recordId) && isValidExtra(incoming()) && isImmutableAuditMeta() && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['estatus', 'fechaHoraIngreso', 'fechaHoraEgreso', 'evidenciaEgresoFotoUrl', 'evidenciaEgresoDocumentoUrl', 'tipoRegistro', 'observacion', 'updatedAt']) ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['nombreApellido', 'cedula', 'dependencia', 'observacion', 'estatus', 'fechaHora', 'fechaHoraIngreso', 'fechaHoraEgreso', 'fotoUrl', 'evidenciaFotoUrl', 'evidenciaDocumentoUrl', 'evidenciaEgresoFotoUrl', 'evidenciaEgresoDocumentoUrl', 'tipoRegistro', 'updatedAt', 'timestamp', 'isDeleted', 'deletedAt'])
+      );
+      allow delete: if isValidId(recordId) && isAuthorizedOperator();
+    }
+
+    match /toyota/{recordId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(recordId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(recordId) && isValidToyota(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(recordId) && isValidToyota(incoming()) && isImmutableAuditMeta() && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['fechaHora', 'fecha', 'hora', 'conductor', 'sentido', 'ticket', 'pax', 'personas', 'persona1', 'persona2', 'persona3', 'persona4', 'persona5', 'persona6', 'persona7', 'persona8', 'persona9', 'persona10', 'persona11', 'persona12', 'observacion', 'updatedAt', 'timestamp', 'isDeleted', 'deletedAt'])
+      );
+      allow delete: if isValidId(recordId) && isAuthorizedOperator();
+    }
+
+    match /vird_card/{recordId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(recordId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(recordId) && isValidVirdCard(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(recordId) && isValidVirdCard(incoming()) && isImmutableAuditMeta() && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['estatus', 'fechaRecepcion', 'responsableRecepcion', 'updatedAt']) ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['responsableEntrega', 'codigo', 'nombreApellido', 'departamento', 'fechaHora', 'estatus', 'fechaRecepcion', 'responsableRecepcion', 'updatedAt', 'timestamp', 'isDeleted', 'deletedAt'])
+      );
+      allow delete: if isValidId(recordId) && isAuthorizedOperator();
+    }
+
+    match /planta_electrica/{recordId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(recordId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(recordId) && isValidPlantaElectrica(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(recordId) && isValidPlantaElectrica(incoming()) && isImmutableAuditMeta() && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['fechaHora', 'tipo', 'respSeguridad', 'respIngenieria', 'observacion', 'updatedAt', 'timestamp', 'isDeleted', 'deletedAt'])
+      );
+      allow delete: if isValidId(recordId) && isAuthorizedOperator();
+    }
+
+    match /gestion_materiales/{recordId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(recordId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(recordId) && isValidGestionMateriales(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(recordId) && isValidGestionMateriales(incoming()) && isImmutableAuditMeta() && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['fechaHora', 'conductor', 'vehiculo', 'descripcion', 'sentido', 'responsable', 'observacion', 'guiaPase', 'fotoUrl', 'updatedAt', 'timestamp', 'isDeleted', 'deletedAt'])
+      );
+      allow delete: if isValidId(recordId) && isAuthorizedOperator();
+    }
+
+    match /gasolina/{recordId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(recordId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(recordId) && isValidCombustible(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(recordId) && isValidCombustible(incoming()) && isImmutableAuditMeta() && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['tipoCombustible', 'fecha', 'hora', 'fechaHora', 'tipoTransaccion', 'responsable', 'cantidad', 'conductor', 'departamento', 'reporta', 'observacion', 'updatedAt', 'timestamp', 'isDeleted', 'deletedAt'])
+      );
+      allow delete: if isValidId(recordId) && isAuthorizedOperator();
+    }
+
+    match /gasoil/{recordId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(recordId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(recordId) && isValidCombustible(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(recordId) && isValidCombustible(incoming()) && isImmutableAuditMeta() && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['tipoCombustible', 'fecha', 'hora', 'fechaHora', 'tipoTransaccion', 'responsable', 'cantidad', 'conductor', 'departamento', 'reporta', 'observacion', 'updatedAt', 'timestamp', 'isDeleted', 'deletedAt'])
+      );
+      allow delete: if isValidId(recordId) && isAuthorizedOperator();
+    }
+
+    match /recorridos/{recordId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(recordId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(recordId) && isValidRecorrido(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(recordId) && isValidRecorrido(incoming()) && isImmutableAuditMeta() && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['categoria', 'responsable', 'fecha', 'hora', 'fechaHora', 'detalles', 'whatsappText', 'startTime', 'closeTime', 'photos', 'updatedAt', 'timestamp', 'isDeleted', 'deletedAt'])
+      );
+      allow delete: if isValidId(recordId) && isAuthorizedOperator();
+    }
+
+    match /habitaciones/{recordId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(recordId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(recordId) && isValidHabitacion(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(recordId) && isValidHabitacion(incoming()) && isImmutableAuditMeta() && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['habitacion', 'piso', 'responsable', 'responsableAmaDeLlaves', 'fecha', 'hora', 'fechaHora', 'detalles', 'whatsappText', 'startTime', 'photos', 'updatedAt', 'timestamp', 'isDeleted', 'deletedAt'])
+      );
+      allow delete: if isValidId(recordId) && isAuthorizedOperator();
+    }
+
+    match /radios/{recordId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(recordId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(recordId) && isValidRadio(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(recordId) && isValidRadio(incoming()) && isImmutableAuditMeta() && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['estatus', 'fechaRecepcion', 'responsableRecepcion', 'updatedAt']) ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['responsableEntrega', 'serialRadio', 'numeroRadio', 'nombreApellido', 'departamento', 'fechaHora', 'estatus', 'fechaRecepcion', 'responsableRecepcion', 'updatedAt', 'timestamp', 'isDeleted', 'deletedAt'])
+      );
+      allow delete: if isValidId(recordId) && isAuthorizedOperator();
+    }
+
+    match /candados/{recordId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(recordId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(recordId) && isValidCandado(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(recordId) && isValidCandado(incoming()) && isImmutableAuditMeta() && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['estatus', 'fechaRecepcion', 'responsableRecepcion', 'updatedAt']) ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['responsableEntrega', 'numCandado', 'nombreApellido', 'departamento', 'fechaHora', 'estatus', 'fechaRecepcion', 'responsableRecepcion', 'updatedAt', 'timestamp', 'isDeleted', 'deletedAt'])
+      );
+      allow delete: if isValidId(recordId) && isAuthorizedOperator();
+    }
+
+    // =====================================================================
+    // Directory & Residual Collections
+    // =====================================================================
+    match /dir_colaboradores/{itemId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(itemId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(itemId) && isValidDirectoryItem(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(itemId) && isValidDirectoryItem(incoming()) && isImmutableAuditMeta() && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['isDeleted', 'deletedAt', 'updatedAt']) ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['nombre', 'cedula', 'cargo', 'departamento', 'telefono', 'fechaIngreso', 'fotoUrl', 'observacion', 'timestamp', 'updatedAt', 'isDeleted', 'deletedAt'])
+      );
+      allow delete: if isValidId(itemId) && isAuthorizedOperator();
+    }
+
+    match /dir_contratistas/{itemId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(itemId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(itemId) && isValidDirectoryItem(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(itemId) && isValidDirectoryItem(incoming()) && isImmutableAuditMeta() && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['isDeleted', 'deletedAt', 'updatedAt']) ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['nombre', 'cedula', 'empresa', 'fotoUrl', 'observacion', 'timestamp', 'updatedAt', 'isDeleted', 'deletedAt'])
+      );
+      allow delete: if isValidId(itemId) && isAuthorizedOperator();
+    }
+
+    match /dir_extras/{itemId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(itemId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(itemId) && isValidDirectoryItem(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(itemId) && isValidDirectoryItem(incoming()) && isImmutableAuditMeta() && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['isDeleted', 'deletedAt', 'updatedAt']) ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['nombre', 'cedula', 'dependencia', 'fotoUrl', 'observacion', 'timestamp', 'updatedAt', 'isDeleted', 'deletedAt'])
+      );
+      allow delete: if isValidId(itemId) && isAuthorizedOperator();
+    }
+
+    match /dir_virdcard/{itemId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(itemId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(itemId) && isValidDirectoryItem(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(itemId) && isValidDirectoryItem(incoming()) && isImmutableAuditMeta() && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['isDeleted', 'deletedAt', 'updatedAt']) ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['codigo', 'nombre', 'departamento', 'observacion', 'timestamp', 'updatedAt', 'isDeleted', 'deletedAt'])
+      );
+      allow delete: if isValidId(itemId) && isAuthorizedOperator();
+    }
+
+    match /dir_radios/{itemId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(itemId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(itemId) && isValidDirectoryItem(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(itemId) && isValidDirectoryItem(incoming()) && isImmutableAuditMeta() && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['isDeleted', 'deletedAt', 'updatedAt']) ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['serialRadio', 'numeroRadio', 'nombre', 'departamento', 'observacion', 'timestamp', 'updatedAt', 'isDeleted', 'deletedAt'])
+      );
+      allow delete: if isValidId(itemId) && isAuthorizedOperator();
+    }
+
+    match /dir_candados/{itemId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(itemId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(itemId) && isValidDirectoryItem(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(itemId) && isValidDirectoryItem(incoming()) && isImmutableAuditMeta() && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['isDeleted', 'deletedAt', 'updatedAt']) ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['numCandado', 'nombre', 'departamento', 'clave', 'observacion', 'timestamp', 'updatedAt', 'isDeleted', 'deletedAt'])
+      );
+      allow delete: if isValidId(itemId) && isAuthorizedOperator();
+    }
+
+    // =====================================================================
+    // Shared Catalogs, Settings, Audit & Access Control
+    // =====================================================================
+    match /catalog_lists/{catalogId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(catalogId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(catalogId) && isValidCatalogList(incoming());
+      allow update: if isAuthorizedOperator() && isValidId(catalogId) && isValidCatalogList(incoming()) && (
+        isAdmin() ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['items', 'updatedAt', 'updatedByUid'])
+      );
+      allow delete: if isAdmin() && isValidId(catalogId);
+    }
+
+    match /master_settings/{settingId} {
+      allow get: if isValidId(settingId) && isAuthorizedOperator();
+      allow list: if false;
+      allow create, update: if isAuthorizedOperator() && isValidId(settingId) && isValidMasterConfig(incoming());
+      allow delete: if false;
+    }
+
+    match /auditoria/{auditId} {
+      allow list: if isAuthorizedOperator();
+      allow get: if isValidId(auditId) && isAuthorizedOperator();
+      allow create: if isAuthorizedOperator() && isValidId(auditId) && isValidAuditoria(incoming()) && isValidAuthorOnCreate(incoming());
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(auditId);
+    }
+
+    match /authorized_users/{userEmail} {
+      allow get: if isValidEmailId(userEmail) && (
+        isAdmin() ||
+        (isSignedIn() && request.auth.token.email.lower() == userEmail)
+      );
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidEmailId(userEmail) && isValidAuthorizedUser(incoming());
+      allow delete: if isAdmin() && isValidEmailId(userEmail);
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if false;
+      allow write: if false;
+    }
+
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
     }
   }
 }

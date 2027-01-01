@@ -27,6 +27,7 @@ import { exportToExcel } from "../utils/exportUtils";
 import { ColaboradorFichaModal } from "./ColaboradorFichaModal";
 import { showAppToast } from "./SuccessToast";
 import { normalizeSearchText } from "../utils/searchUtils";
+import { CATALOG_SYNC_EVENT, saveCatalogListToCloud } from "../utils/catalogSync";
 
 // Helper to format numbers with thousands/millions separators (e.g. 6.742.951)
 export const formatCedulaNumber = (val: string): string => {
@@ -239,12 +240,15 @@ export const DirectoryModal: React.FC<DirectoryModalProps> = ({
   const [searchDeptoTerm, setSearchDeptoTerm] = useState("");
 
   useEffect(() => {
-    try {
-      localStorage.setItem("colaboradores_departamentos_db", JSON.stringify(departamentos));
-    } catch (e) {
-      console.error("Error saving departamentos to localStorage", e);
-    }
-  }, [departamentos]);
+    const handleSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ catalogId: string; items: DepartmentItem[] }>).detail;
+      if (detail?.catalogId === "departamentos" && Array.isArray(detail.items)) {
+        setDepartamentos(detail.items);
+      }
+    };
+    window.addEventListener(CATALOG_SYNC_EVENT, handleSync);
+    return () => window.removeEventListener(CATALOG_SYNC_EVENT, handleSync);
+  }, []);
 
   const handleAddDeptoItem = (e: React.FormEvent) => {
     e.preventDefault();
@@ -264,13 +268,17 @@ export const DirectoryModal: React.FC<DirectoryModalProps> = ({
       id: Date.now().toString(),
       nombre: textUpper,
     };
-    setDepartamentos([newItem, ...departamentos]);
+    const nextList = [newItem, ...departamentos];
+    setDepartamentos(nextList);
+    void saveCatalogListToCloud("departamentos", nextList);
     setNewDeptoTexto("");
     showAppToast({ title: "DEPARTAMENTO AGREGADO", message: `"${textUpper}" agregado exitosamente.`, moduleLabel: "BASE DE DATOS", type: "success" });
   };
 
   const handleDeleteDeptoItem = (id: string) => {
-    setDepartamentos(departamentos.filter((d) => d.id !== id));
+    const nextList = departamentos.filter((d) => d.id !== id);
+    setDepartamentos(nextList);
+    void saveCatalogListToCloud("departamentos", nextList);
   };
 
   const filteredDeptoDbItems = departamentos.filter((d) =>
@@ -285,12 +293,15 @@ export const DirectoryModal: React.FC<DirectoryModalProps> = ({
   const [searchContEmpresaTerm, setSearchContEmpresaTerm] = useState("");
 
   useEffect(() => {
-    try {
-      localStorage.setItem("contratistas_empresas_db", JSON.stringify(contratistasEmpresas));
-    } catch (e) {
-      console.error("Error saving contratistas_empresas to localStorage", e);
-    }
-  }, [contratistasEmpresas]);
+    const handleSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ catalogId: string; items: DepartmentItem[] }>).detail;
+      if (detail?.catalogId === "contratistas_empresas" && Array.isArray(detail.items)) {
+        setContratistasEmpresas(detail.items);
+      }
+    };
+    window.addEventListener(CATALOG_SYNC_EVENT, handleSync);
+    return () => window.removeEventListener(CATALOG_SYNC_EVENT, handleSync);
+  }, []);
 
   const handleAddContEmpresaItem = (e: React.FormEvent) => {
     e.preventDefault();
@@ -310,13 +321,17 @@ export const DirectoryModal: React.FC<DirectoryModalProps> = ({
       id: Date.now().toString(),
       nombre: textUpper,
     };
-    setContratistasEmpresas([newItem, ...contratistasEmpresas]);
+    const nextList = [newItem, ...contratistasEmpresas];
+    setContratistasEmpresas(nextList);
+    void saveCatalogListToCloud("contratistas_empresas", nextList);
     setNewContEmpresaTexto("");
     showAppToast({ title: "EMPRESA AGREGADA", message: `"${textUpper}" agregada exitosamente.`, moduleLabel: "BASE DE DATOS", type: "success" });
   };
 
   const handleDeleteContEmpresaItem = (id: string) => {
-    setContratistasEmpresas(contratistasEmpresas.filter((d) => d.id !== id));
+    const nextList = contratistasEmpresas.filter((d) => d.id !== id);
+    setContratistasEmpresas(nextList);
+    void saveCatalogListToCloud("contratistas_empresas", nextList);
   };
 
   const filteredContEmpresaDbItems = contratistasEmpresas.filter((d) =>
@@ -331,12 +346,15 @@ export const DirectoryModal: React.FC<DirectoryModalProps> = ({
   const [searchExtraDeptoTerm, setSearchExtraDeptoTerm] = useState("");
 
   useEffect(() => {
-    try {
-      localStorage.setItem("extras_dependencias_db", JSON.stringify(extrasDependencias));
-    } catch (e) {
-      console.error("Error saving extras_dependencias to localStorage", e);
-    }
-  }, [extrasDependencias]);
+    const handleSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ catalogId: string; items: DepartmentItem[] }>).detail;
+      if (detail?.catalogId === "extras_dependencias" && Array.isArray(detail.items)) {
+        setExtrasDependencias(detail.items);
+      }
+    };
+    window.addEventListener(CATALOG_SYNC_EVENT, handleSync);
+    return () => window.removeEventListener(CATALOG_SYNC_EVENT, handleSync);
+  }, []);
 
   const handleAddExtraDeptoItem = (e: React.FormEvent) => {
     e.preventDefault();
@@ -356,13 +374,17 @@ export const DirectoryModal: React.FC<DirectoryModalProps> = ({
       id: Date.now().toString(),
       nombre: textUpper,
     };
-    setExtrasDependencias([newItem, ...extrasDependencias]);
+    const nextList = [newItem, ...extrasDependencias];
+    setExtrasDependencias(nextList);
+    void saveCatalogListToCloud("extras_dependencias", nextList);
     setNewExtraDeptoTexto("");
     showAppToast({ title: "DEPENDENCIA AGREGADA", message: `"${textUpper}" agregada exitosamente.`, moduleLabel: "BASE DE DATOS", type: "success" });
   };
 
   const handleDeleteExtraDeptoItem = (id: string) => {
-    setExtrasDependencias(extrasDependencias.filter((d) => d.id !== id));
+    const nextList = extrasDependencias.filter((d) => d.id !== id);
+    setExtrasDependencias(nextList);
+    void saveCatalogListToCloud("extras_dependencias", nextList);
   };
 
   const filteredExtraDeptoDbItems = extrasDependencias.filter((d) =>

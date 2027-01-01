@@ -39,6 +39,7 @@ import { SuccessToast, showAppToast } from "./SuccessToast";
 import { EnlaceModal } from "./EnlaceModal";
 import { DirectoryViewerModal } from "./DirectoryViewerModal";
 import { EvidenciaCell, EvidenciaPreviewModal, EvidenciaPreviewTarget } from "./EvidenciaCell";
+import { CATALOG_SYNC_EVENT } from "../utils/catalogSync";
 
 // Helper for compressing uploaded collaborator photo
 const compressImageFile = (file: File): Promise<string> => {
@@ -224,6 +225,17 @@ export const ColaboradoresView: React.FC<ColaboradoresViewProps> = ({
 
   // Departments list for autocomplete/datalist
   const [departamentos, setDepartamentos] = useState<DepartmentItem[]>(getInitialDepartamentos);
+
+  useEffect(() => {
+    const handleSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ catalogId: string; items: DepartmentItem[] }>).detail;
+      if (detail?.catalogId === "departamentos" && Array.isArray(detail.items)) {
+        setDepartamentos(detail.items);
+      }
+    };
+    window.addEventListener(CATALOG_SYNC_EVENT, handleSync);
+    return () => window.removeEventListener(CATALOG_SYNC_EVENT, handleSync);
+  }, []);
 
   // Manual form state
   const [formNombre, setFormNombre] = useState("");

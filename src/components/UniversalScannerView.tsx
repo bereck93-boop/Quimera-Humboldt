@@ -43,6 +43,7 @@ import {
   setTrackTorch,
   turnOffTrackTorchQuietly,
 } from "../utils/cameraTorch";
+import { CATALOG_SYNC_EVENT } from "../utils/catalogSync";
 import {
   ColaboradorRecord,
   ContratistaRecord,
@@ -272,6 +273,18 @@ export const UniversalScannerView: React.FC<UniversalScannerViewProps> = ({
   const [departamentos, setDepartamentos] = useState<DepartmentItem[]>(getInitialDepartamentos);
   const [empresas, setEmpresas] = useState<DepartmentItem[]>(getInitialContratistasEmpresas);
   const [dependencias, setDependencias] = useState<DepartmentItem[]>(getInitialExtrasDependencias);
+
+  useEffect(() => {
+    const handleSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ catalogId: string; items: DepartmentItem[] }>).detail;
+      if (!detail || !Array.isArray(detail.items)) return;
+      if (detail.catalogId === "departamentos") setDepartamentos(detail.items);
+      if (detail.catalogId === "contratistas_empresas") setEmpresas(detail.items);
+      if (detail.catalogId === "extras_dependencias") setDependencias(detail.items);
+    };
+    window.addEventListener(CATALOG_SYNC_EVENT, handleSync);
+    return () => window.removeEventListener(CATALOG_SYNC_EVENT, handleSync);
+  }, []);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [lastScanResult, setLastScanResult] = useState<ScanResult | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);

@@ -3,6 +3,7 @@
   "appId": "1:718547957791:web:6f7be87569666c39dffd2a",
   "apiKey": "AIzaSyDO4wo4AhQpNQxDUaZu5gYZkzxEg7tO7wg",
   "authDomain": "nifty-setting-vxctm.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-controldeacceso-a7e73dc3-c835-438e-8142-2ada9436905a",
   "storageBucket": "nifty-setting-vxctm.firebasestorage.app",
   "messagingSenderId": "718547957791",
   "measurementId": "",

@@ -1,0 +1,518 @@
+{
+  "entities": {
+    "ColaboradorRecord": {
+      "title": "ColaboradorRecord",
+      "description": "Registro de ingreso y egreso de colaboradores.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "nombreApellido": { "type": "string", "maxLength": 200 },
+        "cargo": { "type": "string", "maxLength": 160 },
+        "departamento": { "type": "string", "maxLength": 160 },
+        "telefono": { "type": "string", "maxLength": 40 },
+        "fechaIngreso": { "type": "string", "maxLength": 40 },
+        "fechaHora": { "type": "string", "maxLength": 80 },
+        "fechaHoraIngreso": { "type": "string", "maxLength": 80 },
+        "fechaHoraEgreso": { "type": "string", "maxLength": 80 },
+        "estatus": { "type": "string", "enum": ["Pernocta", "Activo", "Egresado"] },
+        "subEstatus": { "type": "string", "maxLength": 120 },
+        "cedula": { "type": "string", "maxLength": 40 },
+        "fotoUrl": { "type": "string", "maxLength": 450000 },
+        "evidenciaFotoUrl": { "type": "string", "maxLength": 450000 },
+        "evidenciaDocumentoUrl": { "type": "string", "maxLength": 450000 },
+        "evidenciaEgresoFotoUrl": { "type": "string", "maxLength": 450000 },
+        "evidenciaEgresoDocumentoUrl": { "type": "string", "maxLength": 450000 },
+        "tipoRegistro": { "type": "string", "enum": ["ingreso", "egreso"] },
+        "observacion": { "type": "string", "maxLength": 1000 },
+        "timestamp": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 80 },
+        "createdByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["nombreApellido", "fechaHora", "estatus", "timestamp"]
+    },
+    "ContratistaRecord": {
+      "title": "ContratistaRecord",
+      "description": "Registro de ingreso y egreso de contratistas.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "nombreApellido": { "type": "string", "maxLength": 200 },
+        "cedula": { "type": "string", "maxLength": 40 },
+        "empresa": { "type": "string", "maxLength": 200 },
+        "observacion": { "type": "string", "maxLength": 1000 },
+        "fechaHora": { "type": "string", "maxLength": 80 },
+        "fechaHoraIngreso": { "type": "string", "maxLength": 80 },
+        "fechaHoraEgreso": { "type": "string", "maxLength": 80 },
+        "estatus": { "type": "string", "enum": ["Pernocta", "Activo", "Egresado"] },
+        "fotoUrl": { "type": "string", "maxLength": 450000 },
+        "evidenciaFotoUrl": { "type": "string", "maxLength": 450000 },
+        "evidenciaDocumentoUrl": { "type": "string", "maxLength": 450000 },
+        "evidenciaEgresoFotoUrl": { "type": "string", "maxLength": 450000 },
+        "evidenciaEgresoDocumentoUrl": { "type": "string", "maxLength": 450000 },
+        "tipoRegistro": { "type": "string", "enum": ["ingreso", "egreso"] },
+        "timestamp": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 80 },
+        "createdByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["nombreApellido", "fechaHora", "estatus", "timestamp"]
+    },
+    "ExtraRecord": {
+      "title": "ExtraRecord",
+      "description": "Registro de ingreso y egreso de personal extra.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "nombreApellido": { "type": "string", "maxLength": 200 },
+        "cedula": { "type": "string", "maxLength": 40 },
+        "dependencia": { "type": "string", "maxLength": 200 },
+        "observacion": { "type": "string", "maxLength": 1000 },
+        "fechaHora": { "type": "string", "maxLength": 80 },
+        "fechaHoraIngreso": { "type": "string", "maxLength": 80 },
+        "fechaHoraEgreso": { "type": "string", "maxLength": 80 },
+        "estatus": { "type": "string", "enum": ["Pernocta", "Activo", "Egresado"] },
+        "fotoUrl": { "type": "string", "maxLength": 450000 },
+        "evidenciaFotoUrl": { "type": "string", "maxLength": 450000 },
+        "evidenciaDocumentoUrl": { "type": "string", "maxLength": 450000 },
+        "evidenciaEgresoFotoUrl": { "type": "string", "maxLength": 450000 },
+        "evidenciaEgresoDocumentoUrl": { "type": "string", "maxLength": 450000 },
+        "tipoRegistro": { "type": "string", "enum": ["ingreso", "egreso"] },
+        "timestamp": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 80 },
+        "createdByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["nombreApellido", "fechaHora", "estatus", "timestamp"]
+    },
+    "ToyotaRecord": {
+      "title": "ToyotaRecord",
+      "description": "Control de traslados de vehículos Toyota.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "fechaHora": { "type": "string", "maxLength": 80 },
+        "fecha": { "type": "string", "maxLength": 40 },
+        "hora": { "type": "string", "maxLength": 40 },
+        "conductor": { "type": "string", "maxLength": 200 },
+        "sentido": { "type": "string", "enum": ["Subida", "Bajada", "Traslado General"] },
+        "ticket": { "type": "string", "maxLength": 80 },
+        "pax": { "type": "number" },
+        "personas": { "type": "array" },
+        "persona1": { "type": "string", "maxLength": 200 },
+        "persona2": { "type": "string", "maxLength": 200 },
+        "persona3": { "type": "string", "maxLength": 200 },
+        "persona4": { "type": "string", "maxLength": 200 },
+        "persona5": { "type": "string", "maxLength": 200 },
+        "persona6": { "type": "string", "maxLength": 200 },
+        "persona7": { "type": "string", "maxLength": 200 },
+        "persona8": { "type": "string", "maxLength": 200 },
+        "persona9": { "type": "string", "maxLength": 200 },
+        "persona10": { "type": "string", "maxLength": 200 },
+        "persona11": { "type": "string", "maxLength": 200 },
+        "persona12": { "type": "string", "maxLength": 200 },
+        "observacion": { "type": "string", "maxLength": 1000 },
+        "timestamp": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 80 },
+        "createdByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["fechaHora", "conductor", "sentido", "timestamp"]
+    },
+    "VirdCardRecord": {
+      "title": "VirdCardRecord",
+      "description": "Control de entrega y recepción de tarjetas Vird Card.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "responsableEntrega": { "type": "string", "maxLength": 200 },
+        "codigo": { "type": "string", "maxLength": 80 },
+        "nombreApellido": { "type": "string", "maxLength": 200 },
+        "departamento": { "type": "string", "maxLength": 160 },
+        "fechaHora": { "type": "string", "maxLength": 80 },
+        "estatus": { "type": "string", "enum": ["Entregado", "Recibido"] },
+        "fechaRecepcion": { "type": "string", "maxLength": 80 },
+        "responsableRecepcion": { "type": "string", "maxLength": 200 },
+        "timestamp": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 80 },
+        "createdByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["codigo", "nombreApellido", "fechaHora", "estatus", "timestamp"]
+    },
+    "PlantaElectricaRecord": {
+      "title": "PlantaElectricaRecord",
+      "description": "Eventos de encendido, apagado y flickeo de planta eléctrica.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "fechaHora": { "type": "string", "maxLength": 80 },
+        "tipo": { "type": "string", "enum": ["Encendido de Planta Eléctrica", "Apagado de Planta Eléctrica", "Flickeo"] },
+        "respSeguridad": { "type": "string", "maxLength": 200 },
+        "respIngenieria": { "type": "string", "maxLength": 200 },
+        "observacion": { "type": "string", "maxLength": 1000 },
+        "timestamp": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 80 },
+        "createdByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["fechaHora", "tipo", "timestamp"]
+    },
+    "GestionMaterialesRecord": {
+      "title": "GestionMaterialesRecord",
+      "description": "Registro de ingreso y egreso de materiales.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "fechaHora": { "type": "string", "maxLength": 80 },
+        "conductor": { "type": "string", "maxLength": 200 },
+        "vehiculo": { "type": "string", "maxLength": 120 },
+        "descripcion": { "type": "string", "maxLength": 1000 },
+        "sentido": { "type": "string", "enum": ["Ingreso", "Egreso"] },
+        "responsable": { "type": "string", "maxLength": 200 },
+        "observacion": { "type": "string", "maxLength": 1000 },
+        "guiaPase": { "type": "string", "maxLength": 120 },
+        "fotoUrl": { "type": "string", "maxLength": 450000 },
+        "timestamp": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 80 },
+        "createdByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["fechaHora", "conductor", "descripcion", "sentido", "timestamp"]
+    },
+    "CombustibleRecord": {
+      "title": "CombustibleRecord",
+      "description": "Movimientos de inventario de Gasolina y Gasoil.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "tipoCombustible": { "type": "string", "enum": ["Gasolina", "Gasoil"] },
+        "fecha": { "type": "string", "maxLength": 40 },
+        "hora": { "type": "string", "maxLength": 40 },
+        "fechaHora": { "type": "string", "maxLength": 80 },
+        "tipoTransaccion": { "type": "string", "maxLength": 120 },
+        "responsable": { "type": "string", "maxLength": 200 },
+        "cantidad": { "type": "number" },
+        "conductor": { "type": "string", "maxLength": 200 },
+        "departamento": { "type": "string", "maxLength": 160 },
+        "reporta": { "type": "string", "maxLength": 200 },
+        "observacion": { "type": "string", "maxLength": 1000 },
+        "timestamp": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 80 },
+        "createdByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["tipoCombustible", "fechaHora", "tipoTransaccion", "cantidad", "timestamp"]
+    },
+    "RecorridoRecord": {
+      "title": "RecorridoRecord",
+      "description": "Inspecciones de recorridos de seguridad.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "categoria": { "type": "string", "enum": ["TORRE", "SALONES", "AREAS COMUNES", "EXTERNO"] },
+        "responsable": { "type": "string", "maxLength": 200 },
+        "fecha": { "type": "string", "maxLength": 40 },
+        "hora": { "type": "string", "maxLength": 40 },
+        "fechaHora": { "type": "string", "maxLength": 80 },
+        "detalles": { "type": "array" },
+        "whatsappText": { "type": "string", "maxLength": 10000 },
+        "startTime": { "type": "string", "maxLength": 80 },
+        "closeTime": { "type": "string", "maxLength": 80 },
+        "photos": { "type": "array" },
+        "timestamp": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 80 },
+        "createdByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["categoria", "responsable", "fechaHora", "detalles", "timestamp"]
+    },
+    "HabitacionRecord": {
+      "title": "HabitacionRecord",
+      "description": "Inspecciones de habitaciones.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "habitacion": { "type": "string", "maxLength": 40 },
+        "piso": { "type": "number" },
+        "responsable": { "type": "string", "maxLength": 200 },
+        "responsableAmaDeLlaves": { "type": "string", "maxLength": 200 },
+        "fecha": { "type": "string", "maxLength": 40 },
+        "hora": { "type": "string", "maxLength": 40 },
+        "fechaHora": { "type": "string", "maxLength": 80 },
+        "detalles": { "type": "array" },
+        "whatsappText": { "type": "string", "maxLength": 10000 },
+        "startTime": { "type": "string", "maxLength": 80 },
+        "photos": { "type": "array" },
+        "timestamp": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 80 },
+        "createdByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["habitacion", "piso", "responsable", "fechaHora", "detalles", "timestamp"]
+    },
+    "RadioRecord": {
+      "title": "RadioRecord",
+      "description": "Control de entrega y recepción de radios.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "responsableEntrega": { "type": "string", "maxLength": 200 },
+        "serialRadio": { "type": "string", "maxLength": 120 },
+        "numeroRadio": { "type": "string", "maxLength": 80 },
+        "nombreApellido": { "type": "string", "maxLength": 200 },
+        "departamento": { "type": "string", "maxLength": 160 },
+        "fechaHora": { "type": "string", "maxLength": 80 },
+        "estatus": { "type": "string", "enum": ["Entregado", "Recibido"] },
+        "fechaRecepcion": { "type": "string", "maxLength": 80 },
+        "responsableRecepcion": { "type": "string", "maxLength": 200 },
+        "timestamp": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 80 },
+        "createdByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["numeroRadio", "nombreApellido", "fechaHora", "estatus", "timestamp"]
+    },
+    "CandadoRecord": {
+      "title": "CandadoRecord",
+      "description": "Control de entrega y recepción de candados.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "responsableEntrega": { "type": "string", "maxLength": 200 },
+        "numCandado": { "type": "string", "maxLength": 80 },
+        "nombreApellido": { "type": "string", "maxLength": 200 },
+        "departamento": { "type": "string", "maxLength": 160 },
+        "fechaHora": { "type": "string", "maxLength": 80 },
+        "estatus": { "type": "string", "enum": ["Entregado", "Recibido"] },
+        "fechaRecepcion": { "type": "string", "maxLength": 80 },
+        "responsableRecepcion": { "type": "string", "maxLength": 200 },
+        "timestamp": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 80 },
+        "createdByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["numCandado", "nombreApellido", "fechaHora", "estatus", "timestamp"]
+    },
+    "DirectoryItem": {
+      "title": "DirectoryItem",
+      "description": "Elemento maestro en las bases de datos y archivo residual.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "nombre": { "type": "string", "maxLength": 200 },
+        "cedula": { "type": "string", "maxLength": 40 },
+        "cargo": { "type": "string", "maxLength": 160 },
+        "departamento": { "type": "string", "maxLength": 160 },
+        "telefono": { "type": "string", "maxLength": 40 },
+        "fechaIngreso": { "type": "string", "maxLength": 40 },
+        "empresa": { "type": "string", "maxLength": 200 },
+        "dependencia": { "type": "string", "maxLength": 200 },
+        "serialRadio": { "type": "string", "maxLength": 120 },
+        "numeroRadio": { "type": "string", "maxLength": 80 },
+        "numCandado": { "type": "string", "maxLength": 80 },
+        "codigo": { "type": "string", "maxLength": 80 },
+        "clave": { "type": "string", "maxLength": 80 },
+        "fotoUrl": { "type": "string", "maxLength": 450000 },
+        "observacion": { "type": "string", "maxLength": 1000 },
+        "timestamp": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 80 },
+        "createdByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["timestamp"]
+    },
+    "MasterConfig": {
+      "title": "MasterConfig",
+      "description": "Configuración de claves de autorización del sistema.",
+      "type": "object",
+      "properties": {
+        "claveMaster": { "type": "string", "maxLength": 80 },
+        "claveAccesoApp": { "type": "string", "maxLength": 80 },
+        "claveBorrarDatos": { "type": "string", "maxLength": 80 },
+        "claveDescargarDatos": { "type": "string", "maxLength": 80 },
+        "claveRecorridos": { "type": "string", "maxLength": 80 },
+        "claveEditar": { "type": "string", "maxLength": 80 },
+        "claveBaseDatos": { "type": "string", "maxLength": 80 },
+        "claveResidual": { "type": "string", "maxLength": 80 },
+        "claveHistorial": { "type": "string", "maxLength": 80 },
+        "claveQrRecorridos": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "number" },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["claveMaster"]
+    },
+    "AuditoriaRecord": {
+      "title": "AuditoriaRecord",
+      "description": "Bitácora de auditoría de seguridad del panel Master.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "fechaHora": { "type": "string", "maxLength": 80 },
+        "accionRealizada": { "type": "string", "maxLength": 500 },
+        "usuario": { "type": "string", "maxLength": 200 },
+        "timestamp": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "createdByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["fechaHora", "accionRealizada", "timestamp"]
+    },
+    "CatalogList": {
+      "title": "CatalogList",
+      "description": "Listas auxiliares sincronizadas (departamentos, empresas, dependencias, descripciones).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "items": { "type": "array" },
+        "updatedAt": { "type": "number" },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["items"]
+    },
+    "AuthorizedUser": {
+      "title": "AuthorizedUser",
+      "description": "Cuentas de Google autorizadas para operar el sistema desde otros dispositivos.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 254 },
+        "addedBy": { "type": "string", "maxLength": 254 },
+        "timestamp": { "type": "number" }
+      },
+      "required": ["email", "timestamp"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Administradores del sistema.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 254 },
+        "timestamp": { "type": "number" }
+      },
+      "required": ["email"]
+    }
+  },
+  "firestore": {
+    "/colaboradores/{recordId}": {
+      "schema": { "$ref": "#/entities/ColaboradorRecord" },
+      "description": "Registros de colaboradores."
+    },
+    "/contratistas/{recordId}": {
+      "schema": { "$ref": "#/entities/ContratistaRecord" },
+      "description": "Registros de contratistas."
+    },
+    "/extras/{recordId}": {
+      "schema": { "$ref": "#/entities/ExtraRecord" },
+      "description": "Registros de personal extra."
+    },
+    "/toyota/{recordId}": {
+      "schema": { "$ref": "#/entities/ToyotaRecord" },
+      "description": "Registros de traslados Toyota."
+    },
+    "/vird_card/{recordId}": {
+      "schema": { "$ref": "#/entities/VirdCardRecord" },
+      "description": "Registros de tarjetas Vird Card."
+    },
+    "/planta_electrica/{recordId}": {
+      "schema": { "$ref": "#/entities/PlantaElectricaRecord" },
+      "description": "Registros de planta eléctrica."
+    },
+    "/gestion_materiales/{recordId}": {
+      "schema": { "$ref": "#/entities/GestionMaterialesRecord" },
+      "description": "Registros de gestión de materiales."
+    },
+    "/gasolina/{recordId}": {
+      "schema": { "$ref": "#/entities/CombustibleRecord" },
+      "description": "Movimientos de gasolina."
+    },
+    "/gasoil/{recordId}": {
+      "schema": { "$ref": "#/entities/CombustibleRecord" },
+      "description": "Movimientos de gasoil."
+    },
+    "/recorridos/{recordId}": {
+      "schema": { "$ref": "#/entities/RecorridoRecord" },
+      "description": "Inspecciones de recorridos."
+    },
+    "/habitaciones/{recordId}": {
+      "schema": { "$ref": "#/entities/HabitacionRecord" },
+      "description": "Inspecciones de habitaciones."
+    },
+    "/radios/{recordId}": {
+      "schema": { "$ref": "#/entities/RadioRecord" },
+      "description": "Control de radios."
+    },
+    "/candados/{recordId}": {
+      "schema": { "$ref": "#/entities/CandadoRecord" },
+      "description": "Control de candados."
+    },
+    "/dir_colaboradores/{itemId}": {
+      "schema": { "$ref": "#/entities/DirectoryItem" },
+      "description": "Base de datos de colaboradores."
+    },
+    "/dir_contratistas/{itemId}": {
+      "schema": { "$ref": "#/entities/DirectoryItem" },
+      "description": "Base de datos de contratistas."
+    },
+    "/dir_extras/{itemId}": {
+      "schema": { "$ref": "#/entities/DirectoryItem" },
+      "description": "Base de datos de personal extra."
+    },
+    "/dir_virdcard/{itemId}": {
+      "schema": { "$ref": "#/entities/DirectoryItem" },
+      "description": "Base de datos de tarjetas Vird Card."
+    },
+    "/dir_radios/{itemId}": {
+      "schema": { "$ref": "#/entities/DirectoryItem" },
+      "description": "Base de datos de radios."
+    },
+    "/dir_candados/{itemId}": {
+      "schema": { "$ref": "#/entities/DirectoryItem" },
+      "description": "Base de datos de candados."
+    },
+    "/master_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/MasterConfig" },
+      "description": "Configuración global de claves."
+    },
+    "/auditoria/{auditId}": {
+      "schema": { "$ref": "#/entities/AuditoriaRecord" },
+      "description": "Registros de auditoría de seguridad."
+    },
+    "/catalog_lists/{catalogId}": {
+      "schema": { "$ref": "#/entities/CatalogList" },
+      "description": "Listas de catálogos compartidos."
+    },
+    "/authorized_users/{userEmail}": {
+      "schema": { "$ref": "#/entities/AuthorizedUser" },
+      "description": "Cuentas autorizadas para operar el sistema."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Administradores del sistema."
+    }
+  }
+}

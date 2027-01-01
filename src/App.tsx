@@ -5,16 +5,35 @@ import {
   addDoc,
   updateDoc,
   deleteDoc,
+  deleteField,
   doc,
   setDoc,
+  getDoc,
   getDocs,
   writeBatch,
   query,
+  limit,
   orderBy,
 } from "firebase/firestore";
-import { db } from "./firebase";
-import { formatMonthSpanish, formatDateTime } from "./utils/dateUtils";
+import { onAuthStateChanged, signInWithPopup, signOut, User } from "firebase/auth";
+import {
+  db,
+  auth,
+  googleProvider,
+  OperationType,
+  handleFirestoreError,
+  sanitizeForFirestore,
+  isPermissionDeniedError,
+  isQuotaExceededError,
+} from "./firebase";
+import { formatDateTime } from "./utils/dateUtils";
 import { normalizeSearchText } from "./utils/searchUtils";
+import {
+  CatalogId,
+  CATALOG_LOCAL_STORAGE_KEYS,
+  applyCloudCatalogToLocal,
+  readLocalCatalog,
+} from "./utils/catalogSync";
 import {
   ModuleType,
   ColaboradorRecord,
@@ -47,7 +66,7 @@ import { HabitacionesView } from "./components/HabitacionesView";
 import { RadiosView } from "./components/RadiosView";
 import { CandadosView } from "./components/CandadosView";
 import { ResidualView } from "./components/ResidualView";
-import { MasterView } from "./components/MasterView";
+import { MasterView, AuthorizedUserEntry } from "./components/MasterView";
 import { UniversalScannerView } from "./components/UniversalScannerView";
 import { SectionAccessGate } from "./components/SectionAccessGate";
 import { AppAccessGate } from "./components/AppAccessGate";
@@ -58,7 +77,9 @@ import { DeletePinModal } from "./components/DeletePinModal";
 import { SuccessToastContainer, showAppToast } from "./components/SuccessToast";
 import { loadRecorridosDraftMeta, syncPendingRecorridos } from "./utils/recorridosDraftStorage";
 import { loadHabitacionesDraftMeta, syncPendingHabitaciones } from "./utils/habitacionesDraftStorage";
-import { Database, Archive, Calendar, ChevronRight, Check, Package, Trash2 } from "lucide-react";
+import { Check, Trash2 } from "lucide-react";
+
+const BOOTSTRAP_ADMIN_EMAIL = "bereck93@gmail.com";
 
 const getModuleFriendlyName = (colName: string): string => {
   switch (colName) {
@@ -101,42 +122,11 @@ const getModuleFriendlyName = (colName: string): string => {
   }
 };
 
-const SERVER_SYNCED_RECORD_COLS = [
-  "recorridos",
-  "habitaciones",
-  "colaboradores",
-  "contratistas",
-  "extras",
-  "radios",
-  "vird_card",
-  "candados",
-  "toyota",
-  "gasolina",
-  "gasoil",
-  "gestion_materiales",
-  "planta_electrica",
-] as const;
-
-const SERVER_SYNCED_DIR_COLS = [
-  "dir_colaboradores",
-  "dir_contratistas",
-  "dir_extras",
-  "dir_radios",
-  "dir_virdcard",
-  "dir_candados",
-] as const;
-
-const isServerRecordCol = (col: string) =>
-  (SERVER_SYNCED_RECORD_COLS as readonly string[]).includes(col);
-
-const isServerDirCol = (col: string) =>
-  (SERVER_SYNCED_DIR_COLS as readonly string[]).includes(col);
-
 export default function App() {
   const getLocalDateString = (date: Date) => {
     const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const day = String(date.getDate()).padStart(2, '0');
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
     return `${year}-${month}-${day}`;
   };
 
@@ -304,6 +294,116 @@ export default function App() {
     isStandaloneCandadosRegistro ||
     isStandaloneRadiosRegistro;
 
+  // Firebase Auth Readiness State
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [isAuthorizedOperator, setIsAuthorizedOperator] = useState(false);
+  const [isAdminUser, setIsAdminUser] = useState(false);
+  const [checkingAccess, setCheckingAccess] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authorizedUsers, setAuthorizedUsers] = useState<AuthorizedUserEntry[]>([]);
+  const [fatalFirestoreError, setFatalFirestoreError] = useState<Error | null>(null);
+
+  if (fatalFirestoreError) {
+    throw fatalFirestoreError;
+  }
+
+  const reportSnapshotError = useCallback(
+    (err: unknown, op: OperationType, path: string) => {
+      if (isQuotaExceededError(err)) {
+        showAppToast({
+          title: "Límite diario de Firebase alcanzado",
+          detail: "La cuota gratuita diaria se restablecerá a medianoche (hora del Pacífico).",
+          moduleLabel: "FIREBASE",
+          type: "error",
+        });
+      }
+      try {
+        handleFirestoreError(err, op, path);
+      } catch (wrapped) {
+        if (isPermissionDeniedError(err) || isQuotaExceededError(err)) {
+          setFatalFirestoreError(wrapped as Error);
+        }
+      }
+    },
+    []
+  );
+
+  // Subscribe to Firebase Authentication state & verify operator authorization
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      setAuthError(null);
+
+      if (!user || !user.email || !user.emailVerified) {
+        setIsAuthorizedOperator(false);
+        setIsAdminUser(false);
+        setCheckingAccess(false);
+        setAuthReady(true);
+        return;
+      }
+
+      const emailLower = user.email.toLowerCase();
+      setCheckingAccess(true);
+      try {
+        let adminFlag = emailLower === BOOTSTRAP_ADMIN_EMAIL;
+        if (!adminFlag) {
+          try {
+            const adminSnap = await getDoc(doc(db, "admins", user.uid));
+            adminFlag = adminSnap.exists();
+          } catch (e) {
+            if (isPermissionDeniedError(e)) {
+              adminFlag = false;
+            }
+          }
+        }
+        setIsAdminUser(adminFlag);
+
+        if (adminFlag) {
+          setIsAuthorizedOperator(true);
+        } else {
+          try {
+            const authUserSnap = await getDoc(doc(db, "authorized_users", emailLower));
+            setIsAuthorizedOperator(authUserSnap.exists());
+          } catch (e) {
+            if (isPermissionDeniedError(e)) {
+              setIsAuthorizedOperator(false);
+            } else {
+              throw e;
+            }
+          }
+        }
+      } catch (err) {
+        console.error("Error verifying operator access:", err);
+        setIsAuthorizedOperator(false);
+        setAuthError("No se pudo verificar el acceso en Firestore.");
+      } finally {
+        setCheckingAccess(false);
+        setAuthReady(true);
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  const handleSignInWithGoogle = useCallback(async () => {
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err: any) {
+      const code = err?.code || "";
+      if (code !== "auth/popup-closed-by-user" && code !== "auth/cancelled-popup-request") {
+        setAuthError(err?.message || "No se pudo completar el inicio de sesión con Google.");
+      }
+    }
+  }, []);
+
+  const handleSignOutGoogle = useCallback(async () => {
+    setAuthError(null);
+    setIsAppUnlocked(false);
+    await signOut(auth);
+  }, []);
+
   const [currentModule, setCurrentModule] = useState<ModuleType>(() => {
     if (typeof window === "undefined" || isAnyStandaloneView) return "colaboradores";
     const habDraftMeta = loadHabitacionesDraftMeta();
@@ -363,7 +463,6 @@ export default function App() {
 
   const [isDateSettingsAuthOpen, setIsDateSettingsAuthOpen] = useState(false);
   const [isDateSettingsOpen, setIsDateSettingsOpen] = useState(false);
-  const [tempDate, setTempDate] = useState(getLocalDateString(new Date()));
 
   const [isGeminiOpen, setIsGeminiOpen] = useState(false);
   const [isResidualOpen, setIsResidualOpen] = useState(false);
@@ -375,7 +474,7 @@ export default function App() {
     fields: { key: keyof DirectoryItem; label: string; placeholder: string }[];
   }>({
     isOpen: false,
-    collectionName: "directory_colaboradores",
+    collectionName: "dir_colaboradores",
     title: "Colaboradores",
     fields: [],
   });
@@ -408,10 +507,11 @@ export default function App() {
         Object.keys(parsed).forEach((k) => {
           if (parsed[k] === "TETRAGRAMATON") parsed[k] = "VALQUIRIA";
         });
-        localStorage.setItem("control_acceso_master_config", JSON.stringify(parsed));
         return parsed;
       }
-    } catch (e) {}
+    } catch {
+      // ignore storage error
+    }
     return {
       claveMaster: "VALQUIRIA",
       claveAccesoApp: "CECOM",
@@ -453,27 +553,8 @@ export default function App() {
   const [gestionMateriales, setGestionMateriales] = useState<GestionMaterialesRecord[]>([]);
   const [gasolinaRecords, setGasolinaRecords] = useState<CombustibleRecord[]>([]);
   const [gasoilRecords, setGasoilRecords] = useState<CombustibleRecord[]>([]);
-  const [firestoreRecorridos, setFirestoreRecorridos] = useState<RecorridoRecord[]>([]);
-  const [firestoreHabitaciones, setFirestoreHabitaciones] = useState<HabitacionRecord[]>([]);
-  const [serverRecords, setServerRecords] = useState<Record<string, any[]>>({
-    recorridos: [],
-    habitaciones: [],
-    colaboradores: [],
-    contratistas: [],
-    extras: [],
-    radios: [],
-    vird_card: [],
-    candados: [],
-    toyota: [],
-    gasolina: [],
-    gasoil: [],
-    gestion_materiales: [],
-    planta_electrica: [],
-  });
-  const [serverLoadedCols, setServerLoadedCols] = useState<Record<string, boolean>>({});
-  const deletedIdsByColRef = useRef<Record<string, Set<string>>>({});
-  const syncedLegacyColsRef = useRef<Set<string>>(new Set());
-
+  const [recorridosRecords, setRecorridosRecords] = useState<RecorridoRecord[]>([]);
+  const [habitacionesRecords, setHabitacionesRecords] = useState<HabitacionRecord[]>([]);
   const [radios, setRadios] = useState<RadioRecord[]>([]);
   const [candados, setCandados] = useState<CandadoRecord[]>([]);
   const [auditoria, setAuditoria] = useState<AuditoriaRecord[]>([]);
@@ -485,115 +566,8 @@ export default function App() {
   const [dirVirdCard, setDirVirdCard] = useState<DirectoryItem[]>([]);
   const [dirRadios, setDirRadios] = useState<DirectoryItem[]>([]);
   const [dirCandados, setDirCandados] = useState<DirectoryItem[]>([]);
-  const [serverDirs, setServerDirs] = useState<Record<string, DirectoryItem[]>>({
-    dir_colaboradores: [],
-    dir_contratistas: [],
-    dir_extras: [],
-    dir_radios: [],
-    dir_virdcard: [],
-    dir_candados: [],
-  });
 
-  const mergeById = useCallback(<T extends { id?: string; timestamp?: number; createdAt?: number }>(
-    col: string,
-    firestoreList: T[],
-    serverList: T[]
-  ): T[] => {
-    const deletedSet = deletedIdsByColRef.current[col];
-    const map = new Map<string, T>();
-    for (const r of firestoreList) {
-      if (r.id && (!deletedSet || !deletedSet.has(r.id))) {
-        map.set(r.id, r);
-      }
-    }
-    for (const r of serverList) {
-      if (r.id && (!deletedSet || !deletedSet.has(r.id))) {
-        const existing = map.get(r.id);
-        map.set(r.id, existing ? { ...existing, ...r } : r);
-      }
-    }
-    const merged = Array.from(map.values());
-    merged.sort((a, b) => (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0));
-    return merged;
-  }, []);
-
-  const effectiveColaboradores = useMemo(
-    () => mergeById<ColaboradorRecord>("colaboradores", colaboradores, serverRecords.colaboradores || []),
-    [colaboradores, serverRecords.colaboradores, mergeById]
-  );
-  const effectiveContratistas = useMemo(
-    () => mergeById<ContratistaRecord>("contratistas", contratistas, serverRecords.contratistas || []),
-    [contratistas, serverRecords.contratistas, mergeById]
-  );
-  const effectiveExtras = useMemo(
-    () => mergeById<ExtraRecord>("extras", extras, serverRecords.extras || []),
-    [extras, serverRecords.extras, mergeById]
-  );
-  const effectiveRadios = useMemo(
-    () => mergeById<RadioRecord>("radios", radios, serverRecords.radios || []),
-    [radios, serverRecords.radios, mergeById]
-  );
-  const effectiveVirdCard = useMemo(
-    () => mergeById<VirdCardRecord>("vird_card", virdCard, serverRecords.vird_card || []),
-    [virdCard, serverRecords.vird_card, mergeById]
-  );
-  const effectiveCandados = useMemo(
-    () => mergeById<CandadoRecord>("candados", candados, serverRecords.candados || []),
-    [candados, serverRecords.candados, mergeById]
-  );
-  const effectiveToyota = useMemo(
-    () => mergeById<ToyotaRecord>("toyota", toyota, serverRecords.toyota || []),
-    [toyota, serverRecords.toyota, mergeById]
-  );
-  const effectivePlantaElectrica = useMemo(
-    () => mergeById<PlantaElectricaRecord>("planta_electrica", plantaElectrica, serverRecords.planta_electrica || []),
-    [plantaElectrica, serverRecords.planta_electrica, mergeById]
-  );
-  const effectiveGestionMateriales = useMemo(
-    () => mergeById<GestionMaterialesRecord>("gestion_materiales", gestionMateriales, serverRecords.gestion_materiales || []),
-    [gestionMateriales, serverRecords.gestion_materiales, mergeById]
-  );
-  const effectiveGasolina = useMemo(
-    () => mergeById<CombustibleRecord>("gasolina", gasolinaRecords, serverRecords.gasolina || []),
-    [gasolinaRecords, serverRecords.gasolina, mergeById]
-  );
-  const effectiveGasoil = useMemo(
-    () => mergeById<CombustibleRecord>("gasoil", gasoilRecords, serverRecords.gasoil || []),
-    [gasoilRecords, serverRecords.gasoil, mergeById]
-  );
-  const recorridosRecords = useMemo(
-    () => mergeById<RecorridoRecord>("recorridos", firestoreRecorridos, serverRecords.recorridos || []),
-    [firestoreRecorridos, serverRecords.recorridos, mergeById]
-  );
-  const habitacionesRecords = useMemo(
-    () => mergeById<HabitacionRecord>("habitaciones", firestoreHabitaciones, serverRecords.habitaciones || []),
-    [firestoreHabitaciones, serverRecords.habitaciones, mergeById]
-  );
-
-  const effectiveDirColaboradores = useMemo(
-    () => mergeById<DirectoryItem>("dir_colaboradores", dirColaboradores, serverDirs.dir_colaboradores || []),
-    [dirColaboradores, serverDirs.dir_colaboradores, mergeById]
-  );
-  const effectiveDirContratistas = useMemo(
-    () => mergeById<DirectoryItem>("dir_contratistas", dirContratistas, serverDirs.dir_contratistas || []),
-    [dirContratistas, serverDirs.dir_contratistas, mergeById]
-  );
-  const effectiveDirExtras = useMemo(
-    () => mergeById<DirectoryItem>("dir_extras", dirExtras, serverDirs.dir_extras || []),
-    [dirExtras, serverDirs.dir_extras, mergeById]
-  );
-  const effectiveDirRadios = useMemo(
-    () => mergeById<DirectoryItem>("dir_radios", dirRadios, serverDirs.dir_radios || []),
-    [dirRadios, serverDirs.dir_radios, mergeById]
-  );
-  const effectiveDirVirdCard = useMemo(
-    () => mergeById<DirectoryItem>("dir_virdcard", dirVirdCard, serverDirs.dir_virdcard || []),
-    [dirVirdCard, serverDirs.dir_virdcard, mergeById]
-  );
-  const effectiveDirCandados = useMemo(
-    () => mergeById<DirectoryItem>("dir_candados", dirCandados, serverDirs.dir_candados || []),
-    [dirCandados, serverDirs.dir_candados, mergeById]
-  );
+  const catalogSeededRef = useRef(false);
 
   const personPhotoMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -604,145 +578,296 @@ export default function App() {
         map.set(key, fotoUrl);
       }
     };
-    effectiveDirColaboradores.filter((r) => !r.isDeleted).forEach((d) => addEntry(d.nombre, d.fotoUrl));
-    effectiveDirContratistas.filter((r) => !r.isDeleted).forEach((d) => addEntry(d.nombre, d.fotoUrl));
-    effectiveDirExtras.filter((r) => !r.isDeleted).forEach((d) => addEntry(d.nombre, d.fotoUrl));
-    effectiveColaboradores.filter((r) => !r.isDeleted).forEach((d) => addEntry(d.nombreApellido, d.fotoUrl));
-    effectiveContratistas.filter((r) => !r.isDeleted).forEach((d) => addEntry(d.nombreApellido, d.fotoUrl));
-    effectiveExtras.filter((r) => !r.isDeleted).forEach((d) => addEntry(d.nombreApellido, d.fotoUrl));
-    effectiveDirVirdCard.filter((r) => !r.isDeleted).forEach((d) => addEntry(d.nombre, d.fotoUrl));
-    effectiveDirRadios.filter((r) => !r.isDeleted).forEach((d) => addEntry(d.nombre, d.fotoUrl));
-    effectiveDirCandados.filter((r) => !r.isDeleted).forEach((d) => addEntry(d.nombre, d.fotoUrl));
+    dirColaboradores.filter((r) => !r.isDeleted).forEach((d) => addEntry(d.nombre, d.fotoUrl));
+    dirContratistas.filter((r) => !r.isDeleted).forEach((d) => addEntry(d.nombre, d.fotoUrl));
+    dirExtras.filter((r) => !r.isDeleted).forEach((d) => addEntry(d.nombre, d.fotoUrl));
+    colaboradores.filter((r) => !r.isDeleted).forEach((d) => addEntry(d.nombreApellido, d.fotoUrl));
+    contratistas.filter((r) => !r.isDeleted).forEach((d) => addEntry(d.nombreApellido, d.fotoUrl));
+    extras.filter((r) => !r.isDeleted).forEach((d) => addEntry(d.nombreApellido, d.fotoUrl));
+    dirVirdCard.filter((r) => !r.isDeleted).forEach((d) => addEntry(d.nombre, d.fotoUrl));
+    dirRadios.filter((r) => !r.isDeleted).forEach((d) => addEntry(d.nombre, d.fotoUrl));
+    dirCandados.filter((r) => !r.isDeleted).forEach((d) => addEntry(d.nombre, d.fotoUrl));
     return map;
   }, [
-    effectiveDirColaboradores,
-    effectiveDirContratistas,
-    effectiveDirExtras,
-    effectiveColaboradores,
-    effectiveContratistas,
-    effectiveExtras,
-    effectiveDirVirdCard,
-    effectiveDirRadios,
-    effectiveDirCandados,
+    dirColaboradores,
+    dirContratistas,
+    dirExtras,
+    colaboradores,
+    contratistas,
+    extras,
+    dirVirdCard,
+    dirRadios,
+    dirCandados,
   ]);
 
   const getActiveModuleRecords = (mod: string) => {
     switch (mod) {
       case "colaboradores":
-        return effectiveColaboradores.filter((r) => !r.isDeleted);
+        return colaboradores.filter((r) => !r.isDeleted);
       case "contratistas":
-        return effectiveContratistas.filter((r) => !r.isDeleted);
+        return contratistas.filter((r) => !r.isDeleted);
       case "extras":
-        return effectiveExtras.filter((r) => !r.isDeleted);
+        return extras.filter((r) => !r.isDeleted);
       case "toyota":
-        return effectiveToyota.filter((r) => !r.isDeleted);
+        return toyota.filter((r) => !r.isDeleted);
       case "vird_card":
-        return effectiveVirdCard.filter((r) => !r.isDeleted);
+        return virdCard.filter((r) => !r.isDeleted);
       case "planta_electrica":
-        return effectivePlantaElectrica.filter((r) => !r.isDeleted);
+        return plantaElectrica.filter((r) => !r.isDeleted);
       case "gestion_materiales":
-        return effectiveGestionMateriales.filter((r) => !r.isDeleted);
+        return gestionMateriales.filter((r) => !r.isDeleted);
       case "gasolina":
-        return effectiveGasolina.filter((r) => !r.isDeleted);
+        return gasolinaRecords.filter((r) => !r.isDeleted);
       case "gasoil":
-        return effectiveGasoil.filter((r) => !r.isDeleted);
+        return gasoilRecords.filter((r) => !r.isDeleted);
       case "recorridos":
         return recorridosRecords.filter((r) => !r.isDeleted);
       case "habitaciones":
         return habitacionesRecords.filter((r) => !r.isDeleted);
       case "radios":
-        return effectiveRadios.filter((r) => !r.isDeleted);
+        return radios.filter((r) => !r.isDeleted);
       case "candados":
-        return effectiveCandados.filter((r) => !r.isDeleted);
+        return candados.filter((r) => !r.isDeleted);
       default:
         return [];
     }
   };
 
-  const fetchServerCollection = useCallback(async (col: string) => {
-    try {
-      const res = await fetch(`/api/collections/${encodeURIComponent(col)}`, { cache: "no-store" });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (Array.isArray(data?.records)) {
-        if (isServerDirCol(col)) {
-          setServerDirs((prev) => ({ ...prev, [col]: data.records }));
-        } else {
-          setServerRecords((prev) => ({ ...prev, [col]: data.records }));
-          setServerLoadedCols((prev) => (prev[col] ? prev : { ...prev, [col]: true }));
+  // One-time catalog migration if device had localStorage catalogs before Firebase was enabled
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !isAuthorizedOperator || catalogSeededRef.current) return;
+    catalogSeededRef.current = true;
+    const seedMissingCatalogs = async () => {
+      try {
+        const snap = await getDocs(query(collection(db, "catalog_lists"), limit(20)));
+        const existingIds = new Set(snap.docs.map((d) => d.id));
+        const catalogIds = Object.keys(CATALOG_LOCAL_STORAGE_KEYS) as CatalogId[];
+        for (const catId of catalogIds) {
+          if (!existingIds.has(catId)) {
+            const localItems = readLocalCatalog(catId);
+            if (localItems.length > 0) {
+              await setDoc(
+                doc(db, "catalog_lists", catId),
+                sanitizeForFirestore({
+                  id: catId,
+                  items: localItems.slice(0, 500),
+                  updatedAt: Date.now(),
+                  updatedByUid: firebaseUser.uid,
+                })
+              );
+            }
+          }
         }
+      } catch (err) {
+        console.warn("Catalog initial sync check skipped:", err);
       }
-    } catch (err) {
-      console.warn(`Could not fetch server collection ${col}:`, err);
-    }
-  }, []);
+    };
+    seedMissingCatalogs();
+  }, [authReady, firebaseUser, isAuthorizedOperator]);
 
-  const fetchRelevantServerCollections = useCallback(async () => {
-    if (isStandaloneRecorridosForm || isStandaloneHabitacionesForm) {
-      await fetchServerCollection("dir_colaboradores");
+  // Auth-gated & Bounded Firestore Realtime Subscriptions
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !isAuthorizedOperator) {
       return;
     }
-    if (isStandaloneToyotaRegistro) {
-      await Promise.all([
-        fetchServerCollection("toyota"),
-        fetchServerCollection("colaboradores"),
-        fetchServerCollection("contratistas"),
-        fetchServerCollection("extras"),
-        fetchServerCollection("dir_colaboradores"),
-        fetchServerCollection("dir_contratistas"),
-        fetchServerCollection("dir_extras"),
-      ]);
-      return;
+
+    const unsubscribers: (() => void)[] = [];
+
+    const subCol = <T,>(
+      colName: string,
+      setter: React.Dispatch<React.SetStateAction<T[]>>,
+      maxDocs = 500,
+      stripInternalId = false
+    ) => {
+      const q = query(collection(db, colName), orderBy("timestamp", "desc"), limit(maxDocs));
+      const unsub = onSnapshot(
+        q,
+        (snap) => {
+          const list: T[] = [];
+          snap.docs.forEach((d) => {
+            const data = d.data() as Record<string, any>;
+            if (
+              colName === "dir_colaboradores" &&
+              data.cargo === "PERSONAL REGISTRADO" &&
+              data.departamento === "GENERAL"
+            ) {
+              return;
+            }
+            if (stripInternalId) {
+              delete data.id;
+            }
+            list.push({ ...data, id: d.id } as T);
+          });
+          list.sort(
+            (a: any, b: any) =>
+              (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0)
+          );
+          setter(list);
+        },
+        (error) => {
+          reportSnapshotError(error, OperationType.LIST, colName);
+        }
+      );
+      unsubscribers.push(unsub);
+    };
+
+    // Always subscribe to global master config
+    const unsubConfig = onSnapshot(
+      doc(db, "master_settings", "global"),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as MasterConfig;
+          const normalized: MasterConfig = {
+            ...data,
+            claveMaster:
+              !data.claveMaster || data.claveMaster === "TETRAGRAMATON"
+                ? "VALQUIRIA"
+                : data.claveMaster,
+            claveAccesoApp: data.claveAccesoApp || "CECOM",
+          };
+          setMasterConfig(normalized);
+          try {
+            localStorage.setItem("control_acceso_master_config", JSON.stringify(normalized));
+          } catch {
+            // ignore
+          }
+        }
+      },
+      (error) => {
+        reportSnapshotError(error, OperationType.GET, "master_settings/global");
+      }
+    );
+    unsubscribers.push(unsubConfig);
+
+    // Always subscribe to shared catalog_lists so departments, companies, dependencias & material descriptions stay synced
+    const unsubCatalogs = onSnapshot(
+      query(collection(db, "catalog_lists"), limit(20)),
+      (snap) => {
+        snap.docs.forEach((d) => {
+          const data = d.data() as { items?: { id: string; nombre: string }[] };
+          if (
+            d.id === "departamentos" ||
+            d.id === "contratistas_empresas" ||
+            d.id === "extras_dependencias" ||
+            d.id === "materiales_descripciones"
+          ) {
+            applyCloudCatalogToLocal(d.id as CatalogId, data.items || []);
+          }
+        });
+      },
+      (error) => {
+        reportSnapshotError(error, OperationType.LIST, "catalog_lists");
+      }
+    );
+    unsubscribers.push(unsubCatalogs);
+
+    if (isAnyStandaloneView) {
+      if (isStandaloneRecorridosForm || isStandaloneHabitacionesForm) {
+        subCol<DirectoryItem>("dir_colaboradores", setDirColaboradores, 500, true);
+      } else if (isStandaloneToyotaRegistro) {
+        subCol<ToyotaRecord>("toyota", setToyota, 300);
+        subCol<ColaboradorRecord>("colaboradores", setColaboradores, 500);
+        subCol<ContratistaRecord>("contratistas", setContratistas, 500);
+        subCol<ExtraRecord>("extras", setExtras, 500);
+        subCol<DirectoryItem>("dir_colaboradores", setDirColaboradores, 500, true);
+        subCol<DirectoryItem>("dir_contratistas", setDirContratistas, 500, true);
+        subCol<DirectoryItem>("dir_extras", setDirExtras, 500, true);
+      } else if (isStandaloneGasolinaRegistro) {
+        subCol<CombustibleRecord>("gasolina", setGasolinaRecords, 500);
+      } else if (isStandaloneGasoilRegistro) {
+        subCol<CombustibleRecord>("gasoil", setGasoilRecords, 500);
+      } else if (isStandaloneMaterialesRegistro) {
+        subCol<GestionMaterialesRecord>("gestion_materiales", setGestionMateriales, 300);
+      } else if (isStandalonePlantaRegistro) {
+        subCol<PlantaElectricaRecord>("planta_electrica", setPlantaElectrica, 300);
+      } else if (isStandaloneColaboradoresRegistro) {
+        subCol<ColaboradorRecord>("colaboradores", setColaboradores, 500);
+        subCol<DirectoryItem>("dir_colaboradores", setDirColaboradores, 500, true);
+      } else if (isStandaloneContratistasRegistro) {
+        subCol<ContratistaRecord>("contratistas", setContratistas, 500);
+        subCol<DirectoryItem>("dir_contratistas", setDirContratistas, 500, true);
+      } else if (isStandaloneExtrasRegistro) {
+        subCol<ExtraRecord>("extras", setExtras, 500);
+        subCol<DirectoryItem>("dir_extras", setDirExtras, 500, true);
+      } else if (isStandaloneVirdCardRegistro) {
+        subCol<VirdCardRecord>("vird_card", setVirdCard, 500);
+        subCol<DirectoryItem>("dir_virdcard", setDirVirdCard, 500, true);
+      } else if (isStandaloneCandadosRegistro) {
+        subCol<CandadoRecord>("candados", setCandados, 500);
+        subCol<DirectoryItem>("dir_candados", setDirCandados, 500, true);
+      } else if (isStandaloneRadiosRegistro) {
+        subCol<RadioRecord>("radios", setRadios, 500);
+        subCol<DirectoryItem>("dir_radios", setDirRadios, 500, true);
+      } else if (isStandaloneUniversalScanner) {
+        subCol<ColaboradorRecord>("colaboradores", setColaboradores, 500);
+        subCol<ContratistaRecord>("contratistas", setContratistas, 500);
+        subCol<ExtraRecord>("extras", setExtras, 500);
+        subCol<RadioRecord>("radios", setRadios, 500);
+        subCol<VirdCardRecord>("vird_card", setVirdCard, 500);
+        subCol<CandadoRecord>("candados", setCandados, 500);
+        subCol<DirectoryItem>("dir_colaboradores", setDirColaboradores, 500, true);
+        subCol<DirectoryItem>("dir_contratistas", setDirContratistas, 500, true);
+        subCol<DirectoryItem>("dir_extras", setDirExtras, 500, true);
+        subCol<DirectoryItem>("dir_radios", setDirRadios, 500, true);
+        subCol<DirectoryItem>("dir_virdcard", setDirVirdCard, 500, true);
+        subCol<DirectoryItem>("dir_candados", setDirCandados, 500, true);
+      }
+
+      return () => {
+        unsubscribers.forEach((u) => u());
+      };
     }
-    if (isStandaloneGasolinaRegistro) {
-      await fetchServerCollection("gasolina");
-      return;
+
+    // Main Application Subscriptions (bounded)
+    subCol<ColaboradorRecord>("colaboradores", setColaboradores, 500);
+    subCol<ContratistaRecord>("contratistas", setContratistas, 500);
+    subCol<ExtraRecord>("extras", setExtras, 500);
+    subCol<ToyotaRecord>("toyota", setToyota, 500);
+    subCol<VirdCardRecord>("vird_card", setVirdCard, 500);
+    subCol<PlantaElectricaRecord>("planta_electrica", setPlantaElectrica, 500);
+    subCol<GestionMaterialesRecord>("gestion_materiales", setGestionMateriales, 500);
+    subCol<CombustibleRecord>("gasolina", setGasolinaRecords, 500);
+    subCol<CombustibleRecord>("gasoil", setGasoilRecords, 500);
+    subCol<RecorridoRecord>("recorridos", setRecorridosRecords, 500);
+    subCol<HabitacionRecord>("habitaciones", setHabitacionesRecords, 500);
+    subCol<RadioRecord>("radios", setRadios, 500);
+    subCol<CandadoRecord>("candados", setCandados, 500);
+    subCol<AuditoriaRecord>("auditoria", setAuditoria, 200);
+
+    subCol<DirectoryItem>("dir_colaboradores", setDirColaboradores, 500, true);
+    subCol<DirectoryItem>("dir_contratistas", setDirContratistas, 500, true);
+    subCol<DirectoryItem>("dir_extras", setDirExtras, 500, true);
+    subCol<DirectoryItem>("dir_virdcard", setDirVirdCard, 500, true);
+    subCol<DirectoryItem>("dir_radios", setDirRadios, 500, true);
+    subCol<DirectoryItem>("dir_candados", setDirCandados, 500, true);
+
+    if (isAdminUser) {
+      const unsubAuthUsers = onSnapshot(
+        query(collection(db, "authorized_users"), limit(100)),
+        (snap) => {
+          const list = snap.docs.map((d) => ({
+            ...(d.data() as AuthorizedUserEntry),
+            email: d.id,
+          }));
+          list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+          setAuthorizedUsers(list);
+        },
+        (error) => {
+          reportSnapshotError(error, OperationType.LIST, "authorized_users");
+        }
+      );
+      unsubscribers.push(unsubAuthUsers);
     }
-    if (isStandaloneGasoilRegistro) {
-      await fetchServerCollection("gasoil");
-      return;
-    }
-    if (isStandaloneMaterialesRegistro) {
-      await fetchServerCollection("gestion_materiales");
-      return;
-    }
-    if (isStandalonePlantaRegistro) {
-      await fetchServerCollection("planta_electrica");
-      return;
-    }
-    if (isStandaloneColaboradoresRegistro) {
-      await Promise.all([fetchServerCollection("colaboradores"), fetchServerCollection("dir_colaboradores")]);
-      return;
-    }
-    if (isStandaloneContratistasRegistro) {
-      await Promise.all([fetchServerCollection("contratistas"), fetchServerCollection("dir_contratistas")]);
-      return;
-    }
-    if (isStandaloneExtrasRegistro) {
-      await Promise.all([fetchServerCollection("extras"), fetchServerCollection("dir_extras")]);
-      return;
-    }
-    if (isStandaloneVirdCardRegistro) {
-      await Promise.all([fetchServerCollection("vird_card"), fetchServerCollection("dir_virdcard")]);
-      return;
-    }
-    if (isStandaloneCandadosRegistro) {
-      await Promise.all([fetchServerCollection("candados"), fetchServerCollection("dir_candados")]);
-      return;
-    }
-    if (isStandaloneRadiosRegistro) {
-      await Promise.all([fetchServerCollection("radios"), fetchServerCollection("dir_radios")]);
-      return;
-    }
-    const recordCols = isStandaloneUniversalScanner
-      ? ["colaboradores", "contratistas", "extras", "radios", "vird_card", "candados"]
-      : [...SERVER_SYNCED_RECORD_COLS];
-    const dirCols = [...SERVER_SYNCED_DIR_COLS];
-    await Promise.all([
-      ...recordCols.map((c) => fetchServerCollection(c)),
-      ...dirCols.map((c) => fetchServerCollection(c)),
-    ]);
+
+    return () => {
+      unsubscribers.forEach((u) => u());
+    };
   }, [
+    authReady,
+    firebaseUser,
+    isAuthorizedOperator,
+    isAdminUser,
+    isAnyStandaloneView,
     isStandaloneRecorridosForm,
     isStandaloneHabitacionesForm,
     isStandaloneUniversalScanner,
@@ -757,551 +882,8 @@ export default function App() {
     isStandaloneVirdCardRegistro,
     isStandaloneCandadosRegistro,
     isStandaloneRadiosRegistro,
-    fetchServerCollection,
+    reportSnapshotError,
   ]);
-
-  // Sync server collections & SSE real-time updates (works across phones, tabs, iframes)
-  useEffect(() => {
-    fetchRelevantServerCollections();
-
-    let eventSource: EventSource | null = null;
-    try {
-      eventSource = new EventSource("/api/events");
-      eventSource.onmessage = (ev) => {
-        try {
-          const payload = JSON.parse(ev.data);
-          const col: string | undefined = payload?.collection;
-          if (!col) return;
-
-          if ((isStandaloneRecorridosForm || isStandaloneHabitacionesForm) && col !== "dir_colaboradores") return;
-          if (
-            isStandaloneUniversalScanner &&
-            col !== "colaboradores" &&
-            col !== "contratistas" &&
-            col !== "extras" &&
-            col !== "radios" &&
-            col !== "vird_card" &&
-            col !== "candados" &&
-            !isServerDirCol(col)
-          ) {
-            return;
-          }
-          if (
-            isStandaloneToyotaRegistro &&
-            col !== "toyota" &&
-            col !== "colaboradores" &&
-            col !== "contratistas" &&
-            col !== "extras" &&
-            col !== "dir_colaboradores" &&
-            col !== "dir_contratistas" &&
-            col !== "dir_extras"
-          ) {
-            return;
-          }
-          if (isStandaloneGasolinaRegistro && col !== "gasolina") return;
-          if (isStandaloneGasoilRegistro && col !== "gasoil") return;
-          if (isStandaloneMaterialesRegistro && col !== "gestion_materiales") return;
-          if (isStandalonePlantaRegistro && col !== "planta_electrica") return;
-          if (isStandaloneColaboradoresRegistro && col !== "colaboradores" && col !== "dir_colaboradores") return;
-          if (isStandaloneContratistasRegistro && col !== "contratistas" && col !== "dir_contratistas") return;
-          if (isStandaloneExtrasRegistro && col !== "extras" && col !== "dir_extras") return;
-          if (isStandaloneVirdCardRegistro && col !== "vird_card" && col !== "dir_virdcard") return;
-          if (isStandaloneCandadosRegistro && col !== "candados" && col !== "dir_candados") return;
-          if (isStandaloneRadiosRegistro && col !== "radios" && col !== "dir_radios") return;
-
-          if (payload.type === "upsert" && payload.record) {
-            if (deletedIdsByColRef.current[col]) {
-              deletedIdsByColRef.current[col].delete(payload.record.id);
-            }
-            if (isServerDirCol(col)) {
-              setServerDirs((prev) => {
-                const list = prev[col] || [];
-                const filtered = list.filter((r) => r.id !== payload.record.id);
-                return {
-                  ...prev,
-                  [col]: [payload.record, ...filtered].sort(
-                    (a, b) => (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0)
-                  ),
-                };
-              });
-            } else if (isServerRecordCol(col)) {
-              setServerRecords((prev) => {
-                const list = prev[col] || [];
-                const filtered = list.filter((r) => r.id !== payload.record.id);
-                return {
-                  ...prev,
-                  [col]: [payload.record, ...filtered].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)),
-                };
-              });
-            }
-          } else if (payload.type === "delete" && payload.id) {
-            if (!deletedIdsByColRef.current[col]) {
-              deletedIdsByColRef.current[col] = new Set();
-            }
-            deletedIdsByColRef.current[col].add(payload.id);
-            if (isServerDirCol(col)) {
-              setServerDirs((prev) => ({
-                ...prev,
-                [col]: (prev[col] || []).filter((r) => r.id !== payload.id),
-              }));
-              if (col === "dir_colaboradores") setDirColaboradores((prev) => prev.filter((r) => r.id !== payload.id));
-              if (col === "dir_contratistas") setDirContratistas((prev) => prev.filter((r) => r.id !== payload.id));
-              if (col === "dir_extras") setDirExtras((prev) => prev.filter((r) => r.id !== payload.id));
-              if (col === "dir_radios") setDirRadios((prev) => prev.filter((r) => r.id !== payload.id));
-              if (col === "dir_virdcard") setDirVirdCard((prev) => prev.filter((r) => r.id !== payload.id));
-              if (col === "dir_candados") setDirCandados((prev) => prev.filter((r) => r.id !== payload.id));
-            } else if (isServerRecordCol(col)) {
-              setServerRecords((prev) => ({
-                ...prev,
-                [col]: (prev[col] || []).filter((r) => r.id !== payload.id),
-              }));
-              if (col === "recorridos") setFirestoreRecorridos((prev) => prev.filter((r) => r.id !== payload.id));
-              if (col === "habitaciones") setFirestoreHabitaciones((prev) => prev.filter((r) => r.id !== payload.id));
-              if (col === "colaboradores") setColaboradores((prev) => prev.filter((r) => r.id !== payload.id));
-              if (col === "contratistas") setContratistas((prev) => prev.filter((r) => r.id !== payload.id));
-              if (col === "extras") setExtras((prev) => prev.filter((r) => r.id !== payload.id));
-              if (col === "radios") setRadios((prev) => prev.filter((r) => r.id !== payload.id));
-              if (col === "vird_card") setVirdCard((prev) => prev.filter((r) => r.id !== payload.id));
-              if (col === "candados") setCandados((prev) => prev.filter((r) => r.id !== payload.id));
-              if (col === "toyota") setToyota((prev) => prev.filter((r) => r.id !== payload.id));
-              if (col === "planta_electrica") setPlantaElectrica((prev) => prev.filter((r) => r.id !== payload.id));
-              if (col === "gestion_materiales") setGestionMateriales((prev) => prev.filter((r) => r.id !== payload.id));
-              if (col === "gasolina") setGasolinaRecords((prev) => prev.filter((r) => r.id !== payload.id));
-              if (col === "gasoil") setGasoilRecords((prev) => prev.filter((r) => r.id !== payload.id));
-            }
-          } else if (payload.type === "clear") {
-            if (!deletedIdsByColRef.current[col]) {
-              deletedIdsByColRef.current[col] = new Set();
-            }
-            if (isServerDirCol(col)) {
-              setServerDirs((prev) => ({ ...prev, [col]: [] }));
-              if (col === "dir_colaboradores") setDirColaboradores([]);
-              if (col === "dir_contratistas") setDirContratistas([]);
-              if (col === "dir_extras") setDirExtras([]);
-              if (col === "dir_radios") setDirRadios([]);
-              if (col === "dir_virdcard") setDirVirdCard([]);
-              if (col === "dir_candados") setDirCandados([]);
-            } else if (isServerRecordCol(col)) {
-              setServerRecords((prev) => {
-                (prev[col] || []).forEach((r: any) => {
-                  if (r?.id) deletedIdsByColRef.current[col].add(r.id);
-                });
-                return { ...prev, [col]: [] };
-              });
-              const markCleared = (items: any[]) => {
-                items.forEach((r) => {
-                  if (r?.id) deletedIdsByColRef.current[col].add(r.id);
-                });
-              };
-              if (col === "recorridos") {
-                setFirestoreRecorridos((prev) => { markCleared(prev); return []; });
-              }
-              if (col === "habitaciones") {
-                setFirestoreHabitaciones((prev) => { markCleared(prev); return []; });
-              }
-              if (col === "colaboradores") {
-                setColaboradores((prev) => { markCleared(prev); return []; });
-              }
-              if (col === "contratistas") {
-                setContratistas((prev) => { markCleared(prev); return []; });
-              }
-              if (col === "extras") {
-                setExtras((prev) => { markCleared(prev); return []; });
-              }
-              if (col === "radios") {
-                setRadios((prev) => { markCleared(prev); return []; });
-              }
-              if (col === "vird_card") {
-                setVirdCard((prev) => { markCleared(prev); return []; });
-              }
-              if (col === "candados") {
-                setCandados((prev) => { markCleared(prev); return []; });
-              }
-              if (col === "toyota") {
-                setToyota((prev) => { markCleared(prev); return []; });
-              }
-              if (col === "planta_electrica") {
-                setPlantaElectrica((prev) => { markCleared(prev); return []; });
-              }
-              if (col === "gestion_materiales") {
-                setGestionMateriales((prev) => { markCleared(prev); return []; });
-              }
-              if (col === "gasolina") {
-                setGasolinaRecords((prev) => { markCleared(prev); return []; });
-              }
-              if (col === "gasoil") {
-                setGasoilRecords((prev) => { markCleared(prev); return []; });
-              }
-            }
-          } else if (payload.type === "refresh") {
-            fetchServerCollection(col);
-          }
-        } catch {
-          // ignore malformed SSE event
-        }
-      };
-    } catch {
-      // EventSource unsupported fallback handled by polling
-    }
-
-    const pollInterval = setInterval(fetchRelevantServerCollections, 8000);
-    const handleVisibilityOrFocus = () => {
-      if (document.visibilityState === "visible") {
-        fetchRelevantServerCollections();
-      }
-    };
-    window.addEventListener("focus", handleVisibilityOrFocus);
-    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
-
-    return () => {
-      eventSource?.close();
-      clearInterval(pollInterval);
-      window.removeEventListener("focus", handleVisibilityOrFocus);
-      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
-    };
-  }, [
-    isStandaloneRecorridosForm,
-    isStandaloneUniversalScanner,
-    isStandaloneToyotaRegistro,
-    isStandaloneGasolinaRegistro,
-    isStandaloneGasoilRegistro,
-    isStandaloneMaterialesRegistro,
-    isStandalonePlantaRegistro,
-    isStandaloneColaboradoresRegistro,
-    isStandaloneContratistasRegistro,
-    isStandaloneExtrasRegistro,
-    isStandaloneVirdCardRegistro,
-    isStandaloneCandadosRegistro,
-    isStandaloneRadiosRegistro,
-    fetchRelevantServerCollections,
-    fetchServerCollection,
-  ]);
-
-  // Share directories from main app cache to server so standalone mobile links always have latest QR directories
-  useEffect(() => {
-    if (isAnyStandaloneView) return;
-    const dirMap: [string, DirectoryItem[]][] = [
-      ["dir_colaboradores", dirColaboradores],
-      ["dir_contratistas", dirContratistas],
-      ["dir_extras", dirExtras],
-      ["dir_radios", dirRadios],
-      ["dir_virdcard", dirVirdCard],
-      ["dir_candados", dirCandados],
-    ];
-    dirMap.forEach(([col, items]) => {
-      if (items.length > 0) {
-        const active = items.filter((r) => !r.isDeleted);
-        const existingServer = serverDirs[col] || [];
-        const missing = active.filter((item) => item.id && !existingServer.some((s) => s.id === item.id));
-        if (missing.length > 0) {
-          fetch(`/api/collections/${encodeURIComponent(col)}/sync`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ records: missing }),
-          }).catch(() => {});
-        }
-      }
-    });
-  }, [
-    isAnyStandaloneView,
-    dirColaboradores,
-    dirContratistas,
-    dirExtras,
-    dirRadios,
-    dirVirdCard,
-    dirCandados,
-    serverDirs,
-  ]);
-
-  // Migrate any browser-local Firestore records once per synced collection so mobile standalone scanner sees active sessions
-  useEffect(() => {
-    if (isAnyStandaloneView) return;
-    const recordSources: [string, any[]][] = [
-      ["recorridos", firestoreRecorridos],
-      ["habitaciones", firestoreHabitaciones],
-      ["colaboradores", colaboradores],
-      ["contratistas", contratistas],
-      ["extras", extras],
-      ["radios", radios],
-      ["vird_card", virdCard],
-      ["candados", candados],
-      ["toyota", toyota],
-    ];
-    recordSources.forEach(([col, firestoreList]) => {
-      if (!serverLoadedCols[col] || syncedLegacyColsRef.current.has(col)) return;
-      if (firestoreList.length === 0) return;
-      syncedLegacyColsRef.current.add(col);
-      const serverList = serverRecords[col] || [];
-      const deletedSet = deletedIdsByColRef.current[col];
-      const toSync = firestoreList.filter(
-        (r) =>
-          r.id &&
-          (!deletedSet || !deletedSet.has(r.id)) &&
-          !serverList.some((s) => s.id === r.id)
-      );
-      if (toSync.length > 0) {
-        fetch(`/api/collections/${encodeURIComponent(col)}/sync`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ records: toSync }),
-        }).catch(() => {});
-      }
-    });
-  }, [
-    isAnyStandaloneView,
-    serverLoadedCols,
-    serverRecords,
-    firestoreRecorridos,
-    firestoreHabitaciones,
-    colaboradores,
-    contratistas,
-    extras,
-    radios,
-    virdCard,
-    candados,
-    toyota,
-  ]);
-
-  // Firestore Realtime Subscriptions
-  useEffect(() => {
-    // In standalone links, data flows via server REST + SSE; keep master_settings synced so PINs work
-    if (isAnyStandaloneView && !isStandaloneRecorridosForm && !isStandaloneHabitacionesForm) {
-      const unsubConfig = onSnapshot(doc(db, "master_settings", "global"), (snap) => {
-        if (snap.exists()) {
-          const data = snap.data() as MasterConfig;
-          setMasterConfig(data);
-        }
-      });
-      return () => {
-        unsubConfig();
-      };
-    }
-
-    // In standalone mobile form mode, only subscribe to colaboradores directory and global config
-    if (isStandaloneRecorridosForm || isStandaloneHabitacionesForm) {
-      const unsubConfig = onSnapshot(doc(db, "master_settings", "global"), (snap) => {
-        if (snap.exists()) {
-          const data = snap.data() as MasterConfig;
-          setMasterConfig(data);
-        }
-      });
-      const unsubDirColab = onSnapshot(collection(db, "dir_colaboradores"), (snap) => {
-        const list: DirectoryItem[] = [];
-        snap.docs.forEach((d) => {
-          const data = d.data();
-          if (data.cargo === "PERSONAL REGISTRADO" && data.departamento === "GENERAL") {
-            return;
-          }
-          delete (data as any).id;
-          list.push({ id: d.id, ...data } as DirectoryItem);
-        });
-        list.sort((a, b) => (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0));
-        setDirColaboradores(list);
-      });
-      return () => {
-        unsubConfig();
-        unsubDirColab();
-      };
-    }
-
-    // 1. Colaboradores
-    const unsubColab = onSnapshot(collection(db, "colaboradores"), (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as ColaboradorRecord));
-      list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-      setColaboradores(list);
-    });
-
-    // 2. Contratistas
-    const unsubContr = onSnapshot(collection(db, "contratistas"), (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as ContratistaRecord));
-      list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-      setContratistas(list);
-    });
-
-    // 3. Extras
-    const unsubExtras = onSnapshot(collection(db, "extras"), (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as ExtraRecord));
-      list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-      setExtras(list);
-    });
-
-    // 4. Toyota
-    const unsubToyota = onSnapshot(collection(db, "toyota"), (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as ToyotaRecord));
-      list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-      setToyota(list);
-    });
-
-    // 5. Vird Card
-    const unsubVird = onSnapshot(collection(db, "vird_card"), (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as VirdCardRecord));
-      list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-      setVirdCard(list);
-    });
-
-    // 6. Planta Eléctrica
-    const unsubPlanta = onSnapshot(collection(db, "planta_electrica"), (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as PlantaElectricaRecord));
-      list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-      setPlantaElectrica(list);
-    });
-
-    // 7. Gestión Materiales
-    const unsubMateriales = onSnapshot(collection(db, "gestion_materiales"), (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as GestionMaterialesRecord));
-      list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-      setGestionMateriales(list);
-    });
-
-    // 7b. Gasolina
-    const unsubGasolina = onSnapshot(collection(db, "gasolina"), (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as CombustibleRecord));
-      list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-      setGasolinaRecords(list);
-    });
-
-    // 7c. Gasoil
-    const unsubGasoil = onSnapshot(collection(db, "gasoil"), (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as CombustibleRecord));
-      list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-      setGasoilRecords(list);
-    });
-
-    // 7d. Recorridos
-    const unsubRecorridos = onSnapshot(collection(db, "recorridos"), (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as RecorridoRecord));
-      list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-      setFirestoreRecorridos(list);
-    });
-
-    // 7e. Habitaciones
-    const unsubHabitaciones = onSnapshot(collection(db, "habitaciones"), (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as HabitacionRecord));
-      list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-      setFirestoreHabitaciones(list);
-    });
-
-    // 8. Radios
-    const unsubRadios = onSnapshot(collection(db, "radios"), (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as RadioRecord));
-      list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-      setRadios(list);
-    });
-
-    // 9. Candados
-    const unsubCandados = onSnapshot(collection(db, "candados"), (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as CandadoRecord));
-      list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-      setCandados(list);
-    });
-
-    // 10. Auditoría
-    const unsubAudit = onSnapshot(collection(db, "auditoria"), (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as AuditoriaRecord));
-      list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-      setAuditoria(list);
-    });
-
-    // Master Config
-    const unsubConfig = onSnapshot(doc(db, "master_settings", "global"), (snap) => {
-      if (snap.exists()) {
-        const data = snap.data() as MasterConfig;
-        if (data.claveMaster === "TETRAGRAMATON" || !data.claveMaster) {
-          data.claveMaster = "VALQUIRIA";
-          setDoc(doc(db, "master_settings", "global"), { ...data, claveMaster: "VALQUIRIA" }).catch(() => {});
-        }
-        if (!data.claveAccesoApp) {
-          data.claveAccesoApp = "CECOM";
-        }
-        setMasterConfig(data);
-      }
-    });
-
-    // Directories
-    const unsubDirColab = onSnapshot(collection(db, "dir_colaboradores"), (snap) => {
-      const list: DirectoryItem[] = [];
-      snap.docs.forEach((d) => {
-        const data = d.data();
-        if (data.cargo === "PERSONAL REGISTRADO" && data.departamento === "GENERAL") {
-          deleteDoc(d.ref).catch(() => {});
-          return;
-        }
-        delete (data as any).id;
-        list.push({ id: d.id, ...data } as DirectoryItem);
-      });
-      list.sort((a, b) => (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0));
-      setDirColaboradores(list);
-    });
-    const unsubDirContr = onSnapshot(collection(db, "dir_contratistas"), (snap) => {
-      const list = snap.docs.map((d) => {
-        const data = d.data();
-        delete (data as any).id;
-        return { id: d.id, ...data } as DirectoryItem;
-      });
-      list.sort((a, b) => (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0));
-      setDirContratistas(list);
-    });
-    const unsubDirExtras = onSnapshot(collection(db, "dir_extras"), (snap) => {
-      const list = snap.docs.map((d) => {
-        const data = d.data();
-        delete (data as any).id;
-        return { id: d.id, ...data } as DirectoryItem;
-      });
-      list.sort((a, b) => (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0));
-      setDirExtras(list);
-    });
-    const unsubDirVird = onSnapshot(collection(db, "dir_virdcard"), (snap) => {
-      const list = snap.docs.map((d) => {
-        const data = d.data();
-        delete (data as any).id;
-        return { id: d.id, ...data } as DirectoryItem;
-      });
-      list.sort((a, b) => (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0));
-      setDirVirdCard(list);
-    });
-    const unsubDirRad = onSnapshot(collection(db, "dir_radios"), (snap) => {
-      const list = snap.docs.map((d) => {
-        const data = d.data();
-        delete (data as any).id;
-        return { id: d.id, ...data } as DirectoryItem;
-      });
-      list.sort((a, b) => (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0));
-      setDirRadios(list);
-    });
-    const unsubDirCand = onSnapshot(collection(db, "dir_candados"), (snap) => {
-      const list = snap.docs.map((d) => {
-        const data = d.data();
-        delete (data as any).id;
-        return { id: d.id, ...data } as DirectoryItem;
-      });
-      list.sort((a, b) => (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0));
-      setDirCandados(list);
-    });
-
-    return () => {
-      unsubColab();
-      unsubContr();
-      unsubExtras();
-      unsubToyota();
-      unsubVird();
-      unsubPlanta();
-      unsubMateriales();
-      unsubGasolina();
-      unsubGasoil();
-      unsubRecorridos();
-      unsubHabitaciones();
-      unsubRadios();
-      unsubCandados();
-      unsubAudit();
-      unsubConfig();
-      unsubDirColab();
-      unsubDirContr();
-      unsubDirExtras();
-      unsubDirVird();
-      unsubDirRad();
-      unsubDirCand();
-    };
-  }, []);
 
   // Handle module click
   const handleSelectModule = (mod: ModuleType) => {
@@ -1313,62 +895,53 @@ export default function App() {
       }
       return;
     }
-    // Al cambiar de sección, se limpian los filtros temporales para que al entrar o volver
-    // aparezcan todos los registros del historial nuevamente
     if (mod !== currentModule) {
       setModuleDateFilters({});
     }
     setCurrentModule(mod);
   };
 
-  // Helper CRUD Methods
+  // Helper CRUD Methods backed directly by Firestore
   const addRecord = async (colName: string, data: any) => {
     const now = Date.now();
-    if (isServerRecordCol(colName)) {
-      const id = String(data.id || `${colName.slice(0, 3)}_${now}_${Math.random().toString(36).slice(2, 8)}`);
-      const payload = {
-        ...data,
-        id,
-        timestamp: typeof data.timestamp === "number" ? data.timestamp : now,
-      };
-      const res = await fetch(`/api/collections/${encodeURIComponent(colName)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        throw new Error(errBody?.error || `No se pudo guardar el registro en ${colName}`);
-      }
-      const json = await res.json();
-      const saved = json?.record || payload;
-      if (deletedIdsByColRef.current[colName]) {
-        deletedIdsByColRef.current[colName].delete(id);
-      }
-      setServerRecords((prev) => {
-        const list = prev[colName] || [];
-        const filtered = list.filter((r) => r.id !== id);
-        return {
-          ...prev,
-          [colName]: [saved, ...filtered].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)),
-        };
-      });
-      // Best-effort Firestore sync (non-blocking if Firestore backend is unprovisioned/offline)
-      setDoc(doc(db, colName, id), saved).catch(() => {});
-      return;
-    }
+    const raw = sanitizeForFirestore({ ...data });
+    const requestedId =
+      typeof raw.id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.id)
+        ? raw.id
+        : null;
+    delete raw.id;
+    delete raw.createdByUid;
+    delete raw.createdAt;
 
-    await addDoc(collection(db, colName), {
-      ...data,
-      timestamp: now,
+    const payload = sanitizeForFirestore({
+      ...raw,
+      timestamp: typeof raw.timestamp === "number" ? raw.timestamp : now,
+      createdAt: now,
+      updatedAt: now,
+      ...(auth.currentUser?.uid ? { createdByUid: auth.currentUser.uid } : {}),
     });
+
+    try {
+      if (requestedId) {
+        await setDoc(doc(db, colName, requestedId), { ...payload, id: requestedId });
+      } else {
+        await addDoc(collection(db, colName), payload);
+      }
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        handleFirestoreError(err, OperationType.CREATE, colName);
+      }
+      throw err;
+    }
   };
 
   const addRecordRef = useRef(addRecord);
   addRecordRef.current = addRecord;
 
-  // Automatically sync any offline-saved Recorridos when connectivity is available/restored
+  // Automatically sync any offline-saved Recorridos/Habitaciones once authenticated & online
   useEffect(() => {
+    if (!authReady || !firebaseUser || !isAuthorizedOperator) return;
+
     const runPendingSync = async () => {
       if (typeof navigator !== "undefined" && !navigator.onLine) return;
       try {
@@ -1410,153 +983,112 @@ export default function App() {
     return () => {
       window.removeEventListener("online", runPendingSync);
     };
-  }, []);
+  }, [authReady, firebaseUser, isAuthorizedOperator]);
 
   const updateRecord = async (colName: string, id: string, updates: any) => {
-    if (isServerRecordCol(colName)) {
-      const res = await fetch(`/api/collections/${encodeURIComponent(colName)}/${encodeURIComponent(id)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(updates),
-      });
-      if (!res.ok) {
-        throw new Error(`No se pudo actualizar el registro en ${colName}`);
+    const cleanUpdates = sanitizeForFirestore({ ...updates });
+    delete cleanUpdates.id;
+    delete cleanUpdates.createdAt;
+    delete cleanUpdates.createdByUid;
+    cleanUpdates.updatedAt = Date.now();
+
+    const path = `${colName}/${id}`;
+    try {
+      await updateDoc(doc(db, colName, id), cleanUpdates);
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
       }
-      const json = await res.json().catch(() => ({}));
-      const updated = json?.record;
-      setServerRecords((prev) => ({
-        ...prev,
-        [colName]: (prev[colName] || []).map((r) => (r.id === id ? updated || { ...r, ...updates } : r)),
-      }));
-      setDoc(doc(db, colName, id), updates, { merge: true }).catch(() => {});
-      return;
+      throw err;
     }
-    await updateDoc(doc(db, colName, id), updates);
   };
 
   const deleteRecord = async (colName: string, id: string) => {
-    if (isServerRecordCol(colName)) {
-      if (!deletedIdsByColRef.current[colName]) {
-        deletedIdsByColRef.current[colName] = new Set();
-      }
-      deletedIdsByColRef.current[colName].add(id);
-      try {
-        await fetch(`/api/collections/${encodeURIComponent(colName)}/${encodeURIComponent(id)}`, {
-          method: "DELETE",
-        });
-      } catch (e) {
-        console.error(`Error deleting ${colName} on server:`, e);
-      }
-      setServerRecords((prev) => ({
-        ...prev,
-        [colName]: (prev[colName] || []).filter((r) => r.id !== id),
-      }));
-      if (colName === "recorridos") setFirestoreRecorridos((prev) => prev.filter((r) => r.id !== id));
-      if (colName === "habitaciones") setFirestoreHabitaciones((prev) => prev.filter((r) => r.id !== id));
-      if (colName === "colaboradores") setColaboradores((prev) => prev.filter((r) => r.id !== id));
-      if (colName === "contratistas") setContratistas((prev) => prev.filter((r) => r.id !== id));
-      if (colName === "extras") setExtras((prev) => prev.filter((r) => r.id !== id));
-      if (colName === "radios") setRadios((prev) => prev.filter((r) => r.id !== id));
-      if (colName === "vird_card") setVirdCard((prev) => prev.filter((r) => r.id !== id));
-      if (colName === "candados") setCandados((prev) => prev.filter((r) => r.id !== id));
-      if (colName === "toyota") setToyota((prev) => prev.filter((r) => r.id !== id));
-      if (colName === "planta_electrica") setPlantaElectrica((prev) => prev.filter((r) => r.id !== id));
-      if (colName === "gestion_materiales") setGestionMateriales((prev) => prev.filter((r) => r.id !== id));
-      if (colName === "gasolina") setGasolinaRecords((prev) => prev.filter((r) => r.id !== id));
-      if (colName === "gasoil") setGasoilRecords((prev) => prev.filter((r) => r.id !== id));
-      deleteDoc(doc(db, colName, id)).catch((e) => {
-        console.error("Error deleting document:", e);
+    const path = `${colName}/${id}`;
+    try {
+      await deleteDoc(doc(db, colName, id));
+      showAppToast({
+        title: "OPERACIÓN EXITOSA",
+        message: "Registro Eliminado Exitosamente",
+        detail: `El registro fue eliminado de ${getModuleFriendlyName(colName)}`,
+        moduleLabel: getModuleFriendlyName(colName),
+        type: "success",
       });
-    } else {
-      try {
-        await deleteDoc(doc(db, colName, id));
-      } catch (e) {
-        console.error("Error deleting document:", e);
+    } catch (err: any) {
+      if (isPermissionDeniedError(err)) {
+        handleFirestoreError(err, OperationType.DELETE, path);
       }
+      console.error("Error deleting document:", err);
+      showAppToast({
+        title: "Error al eliminar",
+        detail: err?.message || "No se pudo eliminar el registro.",
+        moduleLabel: getModuleFriendlyName(colName),
+        type: "error",
+      });
     }
-    showAppToast({
-      title: "OPERACIÓN EXITOSA",
-      message: "Registro Eliminado Exitosamente",
-      detail: `El registro fue eliminado de ${getModuleFriendlyName(colName)}`,
-      moduleLabel: getModuleFriendlyName(colName),
-      type: "success",
-    });
   };
 
   const softDeleteDirectoryItem = async (colName: string, id: string) => {
     const formattedDate = formatDateTime();
-    if (isServerDirCol(colName)) {
-      fetch(`/api/collections/${encodeURIComponent(colName)}/${encodeURIComponent(id)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isDeleted: true, deletedAt: formattedDate }),
-      }).catch(() => {});
-      setServerDirs((prev) => ({
-        ...prev,
-        [colName]: (prev[colName] || []).map((r) =>
-          r.id === id ? { ...r, isDeleted: true, deletedAt: formattedDate } : r
-        ),
-      }));
+    const path = `${colName}/${id}`;
+    try {
+      await updateDoc(doc(db, colName, id), {
+        isDeleted: true,
+        deletedAt: formattedDate,
+        updatedAt: Date.now(),
+      });
+      showAppToast({
+        title: "Registro archivado",
+        detail: "Movido a la base de datos residual",
+        moduleLabel: getModuleFriendlyName(colName),
+        type: "success",
+      });
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+      throw err;
     }
-    await updateDoc(doc(db, colName, id), {
-      isDeleted: true,
-      deletedAt: formattedDate,
-    });
-    showAppToast({
-      title: "Registro archivado",
-      detail: `Movido a la base de datos residual`,
-      moduleLabel: getModuleFriendlyName(colName),
-      type: "success",
-    });
   };
 
   const permanentDeleteDirectoryItem = async (colName: string, id: string) => {
-    if (isServerDirCol(colName)) {
-      if (!deletedIdsByColRef.current[colName]) {
-        deletedIdsByColRef.current[colName] = new Set();
+    const path = `${colName}/${id}`;
+    try {
+      await deleteDoc(doc(db, colName, id));
+      showAppToast({
+        title: "Eliminado permanentemente",
+        detail: "Registro eliminado de forma definitiva",
+        moduleLabel: getModuleFriendlyName(colName),
+        type: "success",
+      });
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        handleFirestoreError(err, OperationType.DELETE, path);
       }
-      deletedIdsByColRef.current[colName].add(id);
-      fetch(`/api/collections/${encodeURIComponent(colName)}/${encodeURIComponent(id)}`, {
-        method: "DELETE",
-      }).catch(() => {});
-      setServerDirs((prev) => ({
-        ...prev,
-        [colName]: (prev[colName] || []).filter((r) => r.id !== id),
-      }));
+      throw err;
     }
-    await deleteDoc(doc(db, colName, id));
-    showAppToast({
-      title: "Eliminado permanentemente",
-      detail: `Registro eliminado de forma definitiva`,
-      moduleLabel: getModuleFriendlyName(colName),
-      type: "success",
-    });
   };
 
   const restoreDirectoryItem = async (colName: string, id: string) => {
-    if (isServerDirCol(colName)) {
-      fetch(`/api/collections/${encodeURIComponent(colName)}/${encodeURIComponent(id)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isDeleted: false, deletedAt: null }),
-      }).catch(() => {});
-      setServerDirs((prev) => ({
-        ...prev,
-        [colName]: (prev[colName] || []).map((r) =>
-          r.id === id ? { ...r, isDeleted: false, deletedAt: null as any } : r
-        ),
-      }));
+    const path = `${colName}/${id}`;
+    try {
+      await updateDoc(doc(db, colName, id), {
+        isDeleted: false,
+        deletedAt: deleteField(),
+        updatedAt: Date.now(),
+      });
+      showAppToast({
+        title: "Registro restaurado",
+        detail: "Restaurado a la base de datos activa",
+        moduleLabel: getModuleFriendlyName(colName),
+        type: "success",
+      });
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+      throw err;
     }
-    await updateDoc(doc(db, colName, id), {
-      isDeleted: false,
-      deletedAt: null,
-    });
-    showAppToast({
-      title: "Registro restaurado",
-      detail: `Restaurado a la base de datos activa`,
-      moduleLabel: getModuleFriendlyName(colName),
-      type: "success",
-    });
   };
 
   const deleteAllRecords = (colName: string, moduleName: string) => {
@@ -1572,76 +1104,37 @@ export default function App() {
       const formattedDate = formatDateTime();
       let count = 0;
 
-      if (isServerRecordCol(colName)) {
-        const currentRecords = getActiveModuleRecords(colName);
-        count = currentRecords.length;
-        if (!deletedIdsByColRef.current[colName]) {
-          deletedIdsByColRef.current[colName] = new Set();
-        }
-        currentRecords.forEach((r: any) => {
-          if (r.id) deletedIdsByColRef.current[colName].add(r.id);
-        });
-        await fetch(`/api/collections/${encodeURIComponent(colName)}`, { method: "DELETE" });
-        setServerRecords((prev) => ({ ...prev, [colName]: [] }));
-        if (colName === "recorridos") setFirestoreRecorridos([]);
-        if (colName === "habitaciones") setFirestoreHabitaciones([]);
-        if (colName === "colaboradores") setColaboradores([]);
-        if (colName === "contratistas") setContratistas([]);
-        if (colName === "extras") setExtras([]);
-        if (colName === "radios") setRadios([]);
-        if (colName === "vird_card") setVirdCard([]);
-        if (colName === "candados") setCandados([]);
-        if (colName === "toyota") setToyota([]);
-        if (colName === "planta_electrica") setPlantaElectrica([]);
-        if (colName === "gestion_materiales") setGestionMateriales([]);
-        if (colName === "gasolina") setGasolinaRecords([]);
-        if (colName === "gasoil") setGasoilRecords([]);
+      const snapshot = await getDocs(collection(db, colName));
+      let batch = writeBatch(db);
+      let batchCount = 0;
 
-        // Also clear local Firestore cache non-blockingly
-        Promise.resolve().then(async () => {
-          const snapshot = await getDocs(collection(db, colName));
-          const batch = writeBatch(db);
-          snapshot.docs.forEach((d) => batch.delete(d.ref));
-          await Promise.race([batch.commit(), new Promise((r) => setTimeout(r, 1000))]);
-        }).catch(() => {});
-      } else {
-        const q = collection(db, colName);
-        const snapshot = await getDocs(q);
-
-        let batch = writeBatch(db);
-        let batchCount = 0;
-
-        for (const d of snapshot.docs) {
-          batch.delete(d.ref);
-          count++;
-          batchCount++;
-          if (batchCount >= 450) {
-            await batch.commit();
-            batch = writeBatch(db);
-            batchCount = 0;
-          }
-        }
-
-        if (batchCount > 0) {
+      for (const d of snapshot.docs) {
+        batch.delete(d.ref);
+        count++;
+        batchCount++;
+        if (batchCount >= 450) {
           await batch.commit();
+          batch = writeBatch(db);
+          batchCount = 0;
         }
       }
 
+      if (batchCount > 0) {
+        await batch.commit();
+      }
+
       if (count > 0) {
-        if (!isServerRecordCol(colName)) {
-          const auditRef = collection(db, "auditoria");
-          await addDoc(auditRef, {
+        await addDoc(
+          collection(db, "auditoria"),
+          sanitizeForFirestore({
             fechaHora: formattedDate,
             accionRealizada: `Eliminación total definitiva de ${count} registros en ${moduleName}`,
+            usuario: auth.currentUser?.email || undefined,
             timestamp: Date.now(),
-          });
-        } else {
-          addDoc(collection(db, "auditoria"), {
-            fechaHora: formattedDate,
-            accionRealizada: `Eliminación total definitiva de ${count} registros en ${moduleName}`,
-            timestamp: Date.now(),
-          }).catch(() => {});
-        }
+            createdAt: Date.now(),
+            ...(auth.currentUser?.uid ? { createdByUid: auth.currentUser.uid } : {}),
+          })
+        );
         showAppToast({
           title: "Vaciado y eliminación definitiva",
           detail: `Se eliminaron permanentemente ${count} registros`,
@@ -1651,12 +1144,15 @@ export default function App() {
       } else {
         showAppToast({
           title: "Sin registros para vaciar",
-          detail: `No hay registros para eliminar`,
+          detail: "No hay registros para eliminar",
           moduleLabel: moduleName,
           type: "info",
         });
       }
     } catch (err: any) {
+      if (isPermissionDeniedError(err)) {
+        handleFirestoreError(err, OperationType.DELETE, colName);
+      }
       console.error("Error en borrado masivo:", err);
       showAppToast({
         title: "Error al borrar",
@@ -1685,43 +1181,102 @@ export default function App() {
     const filterFn = (r: DirectoryItem) => !r.isDeleted;
     switch (directoryModalState.collectionName) {
       case "dir_colaboradores":
-        return effectiveDirColaboradores.filter(filterFn);
+        return dirColaboradores.filter(filterFn);
       case "dir_contratistas":
-        return effectiveDirContratistas.filter(filterFn);
+        return dirContratistas.filter(filterFn);
       case "dir_extras":
-        return effectiveDirExtras.filter(filterFn);
+        return dirExtras.filter(filterFn);
       case "dir_virdcard":
-        return effectiveDirVirdCard.filter(filterFn);
+        return dirVirdCard.filter(filterFn);
       case "dir_radios":
-        return effectiveDirRadios.filter(filterFn);
+        return dirRadios.filter(filterFn);
       case "dir_candados":
-        return effectiveDirCandados.filter(filterFn);
+        return dirCandados.filter(filterFn);
       default:
         return [];
     }
   };
 
   const handleSaveMasterConfig = async (cfg: MasterConfig, actionDesc?: string) => {
-    const finalCfg = {
+    const finalCfg = sanitizeForFirestore({
       ...cfg,
       claveMaster: "VALQUIRIA",
       claveAccesoApp: (cfg.claveAccesoApp || "CECOM").trim().toUpperCase(),
-    };
+      updatedAt: Date.now(),
+      ...(auth.currentUser?.uid ? { updatedByUid: auth.currentUser.uid } : {}),
+    });
     setMasterConfig(finalCfg);
     try {
       localStorage.setItem("control_acceso_master_config", JSON.stringify(finalCfg));
-    } catch (e) {}
+    } catch {
+      // ignore
+    }
 
     try {
       await setDoc(doc(db, "master_settings", "global"), finalCfg);
       const formattedDate = formatDateTime();
-      await addDoc(collection(db, "auditoria"), {
-        fechaHora: formattedDate,
-        accionRealizada: actionDesc || "Actualización de Contraseñas y Claves de Acceso Master",
-        timestamp: Date.now(),
+      await addDoc(
+        collection(db, "auditoria"),
+        sanitizeForFirestore({
+          fechaHora: formattedDate,
+          accionRealizada: actionDesc || "Actualización de Contraseñas y Claves de Acceso Master",
+          usuario: auth.currentUser?.email || undefined,
+          timestamp: Date.now(),
+          createdAt: Date.now(),
+          ...(auth.currentUser?.uid ? { createdByUid: auth.currentUser.uid } : {}),
+        })
+      );
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        handleFirestoreError(err, OperationType.WRITE, "master_settings/global");
+      }
+      throw err;
+    }
+  };
+
+  const handleAddAuthorizedUser = async (email: string) => {
+    const cleanEmail = email.trim().toLowerCase();
+    const path = `authorized_users/${cleanEmail}`;
+    try {
+      await setDoc(
+        doc(db, "authorized_users", cleanEmail),
+        sanitizeForFirestore({
+          email: cleanEmail,
+          addedBy: auth.currentUser?.email || BOOTSTRAP_ADMIN_EMAIL,
+          timestamp: Date.now(),
+        })
+      );
+      showAppToast({
+        title: "Cuenta autorizada",
+        detail: `${cleanEmail} ya puede ingresar desde cualquier dispositivo`,
+        moduleLabel: "MASTER",
+        type: "success",
       });
     } catch (err) {
-      console.warn("Firestore sync offline/delayed for master config:", err);
+      if (isPermissionDeniedError(err)) {
+        handleFirestoreError(err, OperationType.WRITE, path);
+      }
+      throw err;
+    }
+  };
+
+  const handleRemoveAuthorizedUser = async (email: string) => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail === BOOTSTRAP_ADMIN_EMAIL) return;
+    const path = `authorized_users/${cleanEmail}`;
+    try {
+      await deleteDoc(doc(db, "authorized_users", cleanEmail));
+      showAppToast({
+        title: "Acceso revocado",
+        detail: `Se revocó el acceso de ${cleanEmail}`,
+        moduleLabel: "MASTER",
+        type: "success",
+      });
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        handleFirestoreError(err, OperationType.DELETE, path);
+      }
+      throw err;
     }
   };
 
@@ -1729,31 +1284,31 @@ export default function App() {
   const getCurrentRecords = () => {
     switch (currentModule) {
       case "colaboradores":
-        return effectiveColaboradores;
+        return colaboradores;
       case "contratistas":
-        return effectiveContratistas;
+        return contratistas;
       case "extras":
-        return effectiveExtras;
+        return extras;
       case "toyota":
-        return effectiveToyota;
+        return toyota;
       case "vird_card":
-        return effectiveVirdCard;
+        return virdCard;
       case "planta_electrica":
-        return effectivePlantaElectrica;
+        return plantaElectrica;
       case "gestion_materiales":
-        return effectiveGestionMateriales;
+        return gestionMateriales;
       case "gasolina":
-        return effectiveGasolina;
+        return gasolinaRecords;
       case "gasoil":
-        return effectiveGasoil;
+        return gasoilRecords;
       case "recorridos":
         return recorridosRecords;
       case "habitaciones":
         return habitacionesRecords;
       case "radios":
-        return effectiveRadios;
+        return radios;
       case "candados":
-        return effectiveCandados;
+        return candados;
       default:
         return [];
     }
@@ -1777,13 +1332,34 @@ export default function App() {
     />
   );
 
+  // Auth Readiness Gate for standalone QR links (multi-device access requires verified authorized Google user)
+  if (isAnyStandaloneView && (!authReady || !firebaseUser || !isAuthorizedOperator)) {
+    return (
+      <>
+        <AppAccessGate
+          config={masterConfig}
+          firebaseUser={firebaseUser}
+          authReady={authReady}
+          isAuthorizedOperator={isAuthorizedOperator}
+          checkingAccess={checkingAccess}
+          authError={authError}
+          standaloneMode={true}
+          onSignInWithGoogle={handleSignInWithGoogle}
+          onSignOut={handleSignOutGoogle}
+          onUnlock={() => {}}
+        />
+        <SuccessToastContainer />
+      </>
+    );
+  }
+
   if (isStandaloneRecorridosForm) {
     return (
       <div className="min-h-screen bg-[#e2e8f0] text-black antialiased font-sans">
         <main className="p-3 sm:p-6 md:p-8 max-w-4xl mx-auto w-full relative">
           <RecorridosView
             records={[]}
-            directory={effectiveDirColaboradores.filter((r) => !r.isDeleted)}
+            directory={dirColaboradores.filter((r) => !r.isDeleted)}
             config={masterConfig}
             selectedMonth="all"
             onAddRecord={(rec) => addRecord("recorridos", rec)}
@@ -1806,7 +1382,7 @@ export default function App() {
         <main className="p-3 sm:p-6 md:p-8 max-w-4xl mx-auto w-full relative">
           <HabitacionesView
             records={[]}
-            directory={effectiveDirColaboradores.filter((r) => !r.isDeleted)}
+            directory={dirColaboradores.filter((r) => !r.isDeleted)}
             config={masterConfig}
             selectedMonth="all"
             onAddRecord={(rec) => addRecord("habitaciones", rec)}
@@ -1828,20 +1404,20 @@ export default function App() {
       <div className="min-h-screen bg-[#e2e8f0] text-black antialiased font-sans">
         <main className="p-3 sm:p-6 md:p-8 max-w-4xl mx-auto w-full relative">
           <UniversalScannerView
-            colaboradores={effectiveColaboradores.filter((r) => !r.isDeleted)}
-            contratistas={effectiveContratistas.filter((r) => !r.isDeleted)}
-            extras={effectiveExtras.filter((r) => !r.isDeleted)}
-            radios={effectiveRadios.filter((r) => !r.isDeleted)}
-            candados={effectiveCandados.filter((r) => !r.isDeleted)}
-            virdCard={effectiveVirdCard.filter((r) => !r.isDeleted)}
+            colaboradores={colaboradores.filter((r) => !r.isDeleted)}
+            contratistas={contratistas.filter((r) => !r.isDeleted)}
+            extras={extras.filter((r) => !r.isDeleted)}
+            radios={radios.filter((r) => !r.isDeleted)}
+            candados={candados.filter((r) => !r.isDeleted)}
+            virdCard={virdCard.filter((r) => !r.isDeleted)}
             toyota={[]}
             gestionMateriales={[]}
-            dirColaboradores={effectiveDirColaboradores.filter((r) => !r.isDeleted)}
-            dirContratistas={effectiveDirContratistas.filter((r) => !r.isDeleted)}
-            dirExtras={effectiveDirExtras.filter((r) => !r.isDeleted)}
-            dirRadios={effectiveDirRadios.filter((r) => !r.isDeleted)}
-            dirCandados={effectiveDirCandados.filter((r) => !r.isDeleted)}
-            dirVirdCard={effectiveDirVirdCard.filter((r) => !r.isDeleted)}
+            dirColaboradores={dirColaboradores.filter((r) => !r.isDeleted)}
+            dirContratistas={dirContratistas.filter((r) => !r.isDeleted)}
+            dirExtras={dirExtras.filter((r) => !r.isDeleted)}
+            dirRadios={dirRadios.filter((r) => !r.isDeleted)}
+            dirCandados={dirCandados.filter((r) => !r.isDeleted)}
+            dirVirdCard={dirVirdCard.filter((r) => !r.isDeleted)}
             onAddRecord={addRecord}
             onUpdateRecord={updateRecord}
             onNavigateToModule={() => {}}
@@ -1862,12 +1438,12 @@ export default function App() {
             records={[]}
             config={masterConfig}
             selectedMonth="all"
-            colaboradores={effectiveColaboradores.filter((r) => !r.isDeleted)}
-            contratistas={effectiveContratistas.filter((r) => !r.isDeleted)}
-            extras={effectiveExtras.filter((r) => !r.isDeleted)}
-            dirColaboradores={effectiveDirColaboradores.filter((r) => !r.isDeleted)}
-            dirContratistas={effectiveDirContratistas.filter((r) => !r.isDeleted)}
-            dirExtras={effectiveDirExtras.filter((r) => !r.isDeleted)}
+            colaboradores={colaboradores.filter((r) => !r.isDeleted)}
+            contratistas={contratistas.filter((r) => !r.isDeleted)}
+            extras={extras.filter((r) => !r.isDeleted)}
+            dirColaboradores={dirColaboradores.filter((r) => !r.isDeleted)}
+            dirContratistas={dirContratistas.filter((r) => !r.isDeleted)}
+            dirExtras={dirExtras.filter((r) => !r.isDeleted)}
             onAddRecord={(rec) => addRecord("toyota", rec)}
             onUpdateRecord={async () => {}}
             onDeleteRecord={async () => {}}
@@ -1888,7 +1464,7 @@ export default function App() {
         <main className="p-3 sm:p-6 md:p-8 max-w-5xl mx-auto w-full relative">
           <CombustibleSectionView
             tipoCombustible="Gasolina"
-            records={effectiveGasolina.filter((r) => !r.isDeleted)}
+            records={gasolinaRecords.filter((r) => !r.isDeleted)}
             config={masterConfig}
             selectedMonth="all"
             onAddRecord={(rec) => addRecord("gasolina", rec)}
@@ -1910,7 +1486,7 @@ export default function App() {
         <main className="p-3 sm:p-6 md:p-8 max-w-5xl mx-auto w-full relative">
           <CombustibleSectionView
             tipoCombustible="Gasoil"
-            records={effectiveGasoil.filter((r) => !r.isDeleted)}
+            records={gasoilRecords.filter((r) => !r.isDeleted)}
             config={masterConfig}
             selectedMonth="all"
             onAddRecord={(rec) => addRecord("gasoil", rec)}
@@ -1975,8 +1551,8 @@ export default function App() {
       <div className="min-h-screen bg-[#e2e8f0] text-black antialiased font-sans">
         <main className="p-4 md:p-8 lg:p-10 max-w-[1750px] mx-auto w-full relative">
           <ColaboradoresView
-            records={effectiveColaboradores.filter((r) => !r.isDeleted)}
-            directory={effectiveDirColaboradores.filter((r) => !r.isDeleted)}
+            records={colaboradores.filter((r) => !r.isDeleted)}
+            directory={dirColaboradores.filter((r) => !r.isDeleted)}
             config={masterConfig}
             selectedMonth="all"
             onAddRecord={(rec) => addRecord("colaboradores", rec)}
@@ -2000,8 +1576,8 @@ export default function App() {
       <div className="min-h-screen bg-[#e2e8f0] text-black antialiased font-sans">
         <main className="p-4 md:p-8 lg:p-10 max-w-[1750px] mx-auto w-full relative">
           <ContratistasView
-            records={effectiveContratistas.filter((r) => !r.isDeleted)}
-            directory={effectiveDirContratistas.filter((r) => !r.isDeleted)}
+            records={contratistas.filter((r) => !r.isDeleted)}
+            directory={dirContratistas.filter((r) => !r.isDeleted)}
             config={masterConfig}
             selectedMonth="all"
             onAddRecord={(rec) => addRecord("contratistas", rec)}
@@ -2025,8 +1601,8 @@ export default function App() {
       <div className="min-h-screen bg-[#e2e8f0] text-black antialiased font-sans">
         <main className="p-4 md:p-8 lg:p-10 max-w-[1750px] mx-auto w-full relative">
           <ExtrasView
-            records={effectiveExtras.filter((r) => !r.isDeleted)}
-            directory={effectiveDirExtras.filter((r) => !r.isDeleted)}
+            records={extras.filter((r) => !r.isDeleted)}
+            directory={dirExtras.filter((r) => !r.isDeleted)}
             config={masterConfig}
             selectedMonth="all"
             onAddRecord={(rec) => addRecord("extras", rec)}
@@ -2050,8 +1626,8 @@ export default function App() {
       <div className="min-h-screen bg-[#e2e8f0] text-black antialiased font-sans">
         <main className="p-4 md:p-8 lg:p-10 max-w-[1750px] mx-auto w-full relative">
           <VirdCardView
-            records={effectiveVirdCard.filter((r) => !r.isDeleted)}
-            directory={effectiveDirVirdCard.filter((r) => !r.isDeleted)}
+            records={virdCard.filter((r) => !r.isDeleted)}
+            directory={dirVirdCard.filter((r) => !r.isDeleted)}
             personPhotoMap={personPhotoMap}
             config={masterConfig}
             selectedMonth="all"
@@ -2076,8 +1652,8 @@ export default function App() {
       <div className="min-h-screen bg-[#e2e8f0] text-black antialiased font-sans">
         <main className="p-4 md:p-8 lg:p-10 max-w-[1750px] mx-auto w-full relative">
           <CandadosView
-            records={effectiveCandados.filter((r) => !r.isDeleted)}
-            directory={effectiveDirCandados.filter((r) => !r.isDeleted)}
+            records={candados.filter((r) => !r.isDeleted)}
+            directory={dirCandados.filter((r) => !r.isDeleted)}
             personPhotoMap={personPhotoMap}
             config={masterConfig}
             selectedMonth="all"
@@ -2102,8 +1678,8 @@ export default function App() {
       <div className="min-h-screen bg-[#e2e8f0] text-black antialiased font-sans">
         <main className="p-4 md:p-8 lg:p-10 max-w-[1750px] mx-auto w-full relative">
           <RadiosView
-            records={effectiveRadios.filter((r) => !r.isDeleted)}
-            directory={effectiveDirRadios.filter((r) => !r.isDeleted)}
+            records={radios.filter((r) => !r.isDeleted)}
+            directory={dirRadios.filter((r) => !r.isDeleted)}
             personPhotoMap={personPhotoMap}
             config={masterConfig}
             selectedMonth="all"
@@ -2123,11 +1699,18 @@ export default function App() {
     );
   }
 
-  if (!isAppUnlocked) {
+  if (!authReady || !firebaseUser || !isAuthorizedOperator || !isAppUnlocked) {
     return (
       <>
         <AppAccessGate
           config={masterConfig}
+          firebaseUser={firebaseUser}
+          authReady={authReady}
+          isAuthorizedOperator={isAuthorizedOperator}
+          checkingAccess={checkingAccess}
+          authError={authError}
+          onSignInWithGoogle={handleSignInWithGoogle}
+          onSignOut={handleSignOutGoogle}
           onUnlock={() => setIsAppUnlocked(true)}
         />
         <SuccessToastContainer />
@@ -2147,23 +1730,22 @@ export default function App() {
 
       {/* Main Content Area */}
       <main className="flex-1 p-4 md:p-8 lg:p-10 overflow-y-auto max-w-[1750px] mx-auto w-full relative">
-
         {currentModule === "scanner" && (
           <UniversalScannerView
-            colaboradores={effectiveColaboradores.filter(r => !r.isDeleted)}
-            contratistas={effectiveContratistas.filter(r => !r.isDeleted)}
-            extras={effectiveExtras.filter(r => !r.isDeleted)}
-            radios={effectiveRadios.filter(r => !r.isDeleted)}
-            candados={effectiveCandados.filter(r => !r.isDeleted)}
-            virdCard={effectiveVirdCard.filter(r => !r.isDeleted)}
-            toyota={effectiveToyota.filter(r => !r.isDeleted)}
-            gestionMateriales={gestionMateriales.filter(r => !r.isDeleted)}
-            dirColaboradores={effectiveDirColaboradores.filter(r => !r.isDeleted)}
-            dirContratistas={effectiveDirContratistas.filter(r => !r.isDeleted)}
-            dirExtras={effectiveDirExtras.filter(r => !r.isDeleted)}
-            dirRadios={effectiveDirRadios.filter(r => !r.isDeleted)}
-            dirCandados={effectiveDirCandados.filter(r => !r.isDeleted)}
-            dirVirdCard={effectiveDirVirdCard.filter(r => !r.isDeleted)}
+            colaboradores={colaboradores.filter((r) => !r.isDeleted)}
+            contratistas={contratistas.filter((r) => !r.isDeleted)}
+            extras={extras.filter((r) => !r.isDeleted)}
+            radios={radios.filter((r) => !r.isDeleted)}
+            candados={candados.filter((r) => !r.isDeleted)}
+            virdCard={virdCard.filter((r) => !r.isDeleted)}
+            toyota={toyota.filter((r) => !r.isDeleted)}
+            gestionMateriales={gestionMateriales.filter((r) => !r.isDeleted)}
+            dirColaboradores={dirColaboradores.filter((r) => !r.isDeleted)}
+            dirContratistas={dirContratistas.filter((r) => !r.isDeleted)}
+            dirExtras={dirExtras.filter((r) => !r.isDeleted)}
+            dirRadios={dirRadios.filter((r) => !r.isDeleted)}
+            dirCandados={dirCandados.filter((r) => !r.isDeleted)}
+            dirVirdCard={dirVirdCard.filter((r) => !r.isDeleted)}
             onAddRecord={addRecord}
             onUpdateRecord={updateRecord}
             onNavigateToModule={(mod) => handleSelectModule(mod)}
@@ -2186,8 +1768,8 @@ export default function App() {
 
         {currentModule === "colaboradores" && (
           <ColaboradoresView
-            records={effectiveColaboradores.filter(r => !r.isDeleted)}
-            directory={effectiveDirColaboradores.filter(r => !r.isDeleted)}
+            records={colaboradores.filter((r) => !r.isDeleted)}
+            directory={dirColaboradores.filter((r) => !r.isDeleted)}
             config={masterConfig}
             selectedMonth={getModuleDate("colaboradores")}
             onAddRecord={(rec) => addRecord("colaboradores", rec)}
@@ -2215,8 +1797,8 @@ export default function App() {
 
         {currentModule === "contratistas" && (
           <ContratistasView
-            records={effectiveContratistas.filter(r => !r.isDeleted)}
-            directory={effectiveDirContratistas.filter(r => !r.isDeleted)}
+            records={contratistas.filter((r) => !r.isDeleted)}
+            directory={dirContratistas.filter((r) => !r.isDeleted)}
             config={masterConfig}
             selectedMonth={getModuleDate("contratistas")}
             onAddRecord={(rec) => addRecord("contratistas", rec)}
@@ -2241,8 +1823,8 @@ export default function App() {
 
         {currentModule === "extras" && (
           <ExtrasView
-            records={effectiveExtras.filter(r => !r.isDeleted)}
-            directory={effectiveDirExtras.filter(r => !r.isDeleted)}
+            records={extras.filter((r) => !r.isDeleted)}
+            directory={dirExtras.filter((r) => !r.isDeleted)}
             config={masterConfig}
             selectedMonth={getModuleDate("extras")}
             onAddRecord={(rec) => addRecord("extras", rec)}
@@ -2267,15 +1849,15 @@ export default function App() {
 
         {currentModule === "toyota" && (
           <ToyotaView
-            records={effectiveToyota.filter(r => !r.isDeleted)}
+            records={toyota.filter((r) => !r.isDeleted)}
             config={masterConfig}
             selectedMonth={getModuleDate("toyota")}
-            colaboradores={effectiveColaboradores.filter(r => !r.isDeleted)}
-            contratistas={effectiveContratistas.filter(r => !r.isDeleted)}
-            extras={effectiveExtras.filter(r => !r.isDeleted)}
-            dirColaboradores={effectiveDirColaboradores.filter(r => !r.isDeleted)}
-            dirContratistas={effectiveDirContratistas.filter(r => !r.isDeleted)}
-            dirExtras={effectiveDirExtras.filter(r => !r.isDeleted)}
+            colaboradores={colaboradores.filter((r) => !r.isDeleted)}
+            contratistas={contratistas.filter((r) => !r.isDeleted)}
+            extras={extras.filter((r) => !r.isDeleted)}
+            dirColaboradores={dirColaboradores.filter((r) => !r.isDeleted)}
+            dirContratistas={dirContratistas.filter((r) => !r.isDeleted)}
+            dirExtras={dirExtras.filter((r) => !r.isDeleted)}
             onAddRecord={(rec) => addRecord("toyota", rec)}
             onUpdateRecord={(id, updates) => updateRecord("toyota", id, updates)}
             onDeleteRecord={(id) => deleteRecord("toyota", id)}
@@ -2287,8 +1869,8 @@ export default function App() {
 
         {currentModule === "vird_card" && (
           <VirdCardView
-            records={effectiveVirdCard.filter(r => !r.isDeleted)}
-            directory={effectiveDirVirdCard.filter(r => !r.isDeleted)}
+            records={virdCard.filter((r) => !r.isDeleted)}
+            directory={dirVirdCard.filter((r) => !r.isDeleted)}
             personPhotoMap={personPhotoMap}
             config={masterConfig}
             selectedMonth={getModuleDate("vird_card")}
@@ -2314,7 +1896,7 @@ export default function App() {
 
         {currentModule === "planta_electrica" && (
           <PlantaElectricaView
-            records={effectivePlantaElectrica.filter(r => !r.isDeleted)}
+            records={plantaElectrica.filter((r) => !r.isDeleted)}
             config={masterConfig}
             selectedMonth={getModuleDate("planta_electrica")}
             onAddRecord={(rec) => addRecord("planta_electrica", rec)}
@@ -2328,7 +1910,7 @@ export default function App() {
 
         {currentModule === "gestion_materiales" && (
           <GestionMaterialesView
-            records={effectiveGestionMateriales.filter(r => !r.isDeleted)}
+            records={gestionMateriales.filter((r) => !r.isDeleted)}
             config={masterConfig}
             selectedMonth={getModuleDate("gestion_materiales")}
             onAddRecord={(rec) => addRecord("gestion_materiales", rec)}
@@ -2343,7 +1925,7 @@ export default function App() {
         {currentModule === "gasolina" && (
           <CombustibleSectionView
             tipoCombustible="Gasolina"
-            records={effectiveGasolina.filter(r => !r.isDeleted)}
+            records={gasolinaRecords.filter((r) => !r.isDeleted)}
             config={masterConfig}
             selectedMonth={getModuleDate("gasolina")}
             onAddRecord={(rec) => addRecord("gasolina", rec)}
@@ -2358,7 +1940,7 @@ export default function App() {
         {currentModule === "gasoil" && (
           <CombustibleSectionView
             tipoCombustible="Gasoil"
-            records={effectiveGasoil.filter(r => !r.isDeleted)}
+            records={gasoilRecords.filter((r) => !r.isDeleted)}
             config={masterConfig}
             selectedMonth={getModuleDate("gasoil")}
             onAddRecord={(rec) => addRecord("gasoil", rec)}
@@ -2373,7 +1955,7 @@ export default function App() {
         {currentModule === "recorridos" && (
           <RecorridosView
             records={recorridosRecords.filter((r) => !r.isDeleted)}
-            directory={effectiveDirColaboradores.filter((r) => !r.isDeleted)}
+            directory={dirColaboradores.filter((r) => !r.isDeleted)}
             config={masterConfig}
             selectedMonth={getModuleDate("recorridos")}
             onAddRecord={(rec) => addRecord("recorridos", rec)}
@@ -2387,7 +1969,7 @@ export default function App() {
         {currentModule === "habitaciones" && (
           <HabitacionesView
             records={habitacionesRecords.filter((r) => !r.isDeleted)}
-            directory={effectiveDirColaboradores.filter((r) => !r.isDeleted)}
+            directory={dirColaboradores.filter((r) => !r.isDeleted)}
             config={masterConfig}
             selectedMonth={getModuleDate("habitaciones")}
             onAddRecord={(rec) => addRecord("habitaciones", rec)}
@@ -2400,8 +1982,8 @@ export default function App() {
 
         {currentModule === "radios" && (
           <RadiosView
-            records={effectiveRadios.filter(r => !r.isDeleted)}
-            directory={effectiveDirRadios.filter(r => !r.isDeleted)}
+            records={radios.filter((r) => !r.isDeleted)}
+            directory={dirRadios.filter((r) => !r.isDeleted)}
             personPhotoMap={personPhotoMap}
             config={masterConfig}
             selectedMonth={getModuleDate("radios")}
@@ -2429,8 +2011,8 @@ export default function App() {
 
         {currentModule === "candados" && (
           <CandadosView
-            records={effectiveCandados.filter(r => !r.isDeleted)}
-            directory={effectiveDirCandados.filter(r => !r.isDeleted)}
+            records={candados.filter((r) => !r.isDeleted)}
+            directory={dirCandados.filter((r) => !r.isDeleted)}
             personPhotoMap={personPhotoMap}
             config={masterConfig}
             selectedMonth={getModuleDate("candados")}
@@ -2456,8 +2038,8 @@ export default function App() {
           />
         )}
 
-        {currentModule === "master" && (
-          !unlockedModules.master ? (
+        {currentModule === "master" &&
+          (!unlockedModules.master ? (
             <SectionAccessGate
               module="master"
               config={masterConfig}
@@ -2467,9 +2049,13 @@ export default function App() {
             <MasterView
               config={masterConfig}
               onSaveConfig={handleSaveMasterConfig}
+              isAdminUser={isAdminUser}
+              currentUserEmail={firebaseUser?.email}
+              authorizedUsers={authorizedUsers}
+              onAddAuthorizedUser={handleAddAuthorizedUser}
+              onRemoveAuthorizedUser={handleRemoveAuthorizedUser}
             />
-          )
-        )}
+          ))}
       </main>
 
       {/* Directory Modal for Base de Datos predefined values */}
@@ -2487,60 +2073,35 @@ export default function App() {
         )}
         onAddItem={async (item) => {
           const now = Date.now();
-          const cleanItem: Record<string, any> = {};
-          Object.keys(item).forEach((k) => {
-            if (k !== "id" && item[k] !== undefined && item[k] !== null) {
-              cleanItem[k] = item[k];
-            }
-          });
+          const cleanItem = sanitizeForFirestore({ ...item });
+          delete cleanItem.id;
+          delete cleanItem.createdAt;
+          delete cleanItem.createdByUid;
+
           const coll = directoryModalState.collectionName;
           if (!coll) return;
 
-          if (isServerDirCol(coll)) {
-            const newDocRef = doc(collection(db, coll));
-            const id = newDocRef.id;
-            const payload = {
-              ...cleanItem,
-              id,
-              timestamp: now,
-              createdAt: now,
-              updatedAt: now,
-            };
-            fetch(`/api/collections/${encodeURIComponent(coll)}`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(payload),
-            }).catch(() => {});
-            setServerDirs((prev) => ({
-              ...prev,
-              [coll]: [payload as DirectoryItem, ...(prev[coll] || [])],
-            }));
-            setDoc(newDocRef, {
-              ...cleanItem,
-              timestamp: now,
-              createdAt: now,
-              updatedAt: now,
-            }).catch((err) => {
-              console.warn("Firestore sync delayed or error on setDoc:", err);
-            });
-          } else {
-            try {
-              const addPromise = addDoc(collection(db, coll), {
-                ...cleanItem,
-                timestamp: now,
-                createdAt: now,
-                updatedAt: now,
-              });
-              await Promise.race([
-                addPromise,
-                new Promise((resolve) => setTimeout(resolve, 800)),
-              ]);
-            } catch (err) {
-              console.warn("Firestore sync delayed or error on addDoc:", err);
+          const newDocRef = doc(collection(db, coll));
+          const payload = sanitizeForFirestore({
+            ...cleanItem,
+            id: newDocRef.id,
+            timestamp: now,
+            createdAt: now,
+            updatedAt: now,
+            ...(auth.currentUser?.uid ? { createdByUid: auth.currentUser.uid } : {}),
+          });
+
+          try {
+            await setDoc(newDocRef, payload);
+          } catch (err) {
+            if (isPermissionDeniedError(err)) {
+              handleFirestoreError(err, OperationType.CREATE, coll);
             }
+            throw err;
           }
 
-          const itemName = cleanItem.nombre || cleanItem.numCandado || cleanItem.serialRadio || cleanItem.codigo || "";
+          const itemName =
+            cleanItem.nombre || cleanItem.numCandado || cleanItem.serialRadio || cleanItem.codigo || "";
           const friendlyName = getModuleFriendlyName(coll);
           showAppToast({
             title: "Registrado en base de datos",
@@ -2551,52 +2112,30 @@ export default function App() {
         }}
         onUpdateItem={async (id, updates) => {
           const now = Date.now();
-          const cleanUpdates: Record<string, any> = {};
-          Object.keys(updates).forEach((k) => {
-            if (k !== "id" && updates[k] !== undefined && updates[k] !== null) {
-              cleanUpdates[k] = updates[k];
-            }
-          });
+          const cleanUpdates = sanitizeForFirestore({ ...updates });
+          delete cleanUpdates.id;
+          delete cleanUpdates.createdAt;
+          delete cleanUpdates.createdByUid;
+
           const coll = directoryModalState.collectionName;
           if (!coll) return;
 
-          if (isServerDirCol(coll)) {
-            fetch(`/api/collections/${encodeURIComponent(coll)}/${encodeURIComponent(id)}`, {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                ...cleanUpdates,
-                timestamp: now,
-                updatedAt: now,
-              }),
-            }).catch(() => {});
-            setServerDirs((prev) => ({
-              ...prev,
-              [coll]: (prev[coll] || []).map((r) =>
-                r.id === id ? { ...r, ...cleanUpdates, timestamp: now, updatedAt: now } : r
-              ),
-            }));
-          }
-
+          const path = `${coll}/${id}`;
           try {
-            const updatePromise = setDoc(
-              doc(db, coll, id),
-              {
-                ...cleanUpdates,
-                timestamp: now,
-                updatedAt: now,
-              },
-              { merge: true }
-            );
-            await Promise.race([
-              updatePromise,
-              new Promise((resolve) => setTimeout(resolve, 800)),
-            ]);
+            await updateDoc(doc(db, coll, id), {
+              ...cleanUpdates,
+              timestamp: now,
+              updatedAt: now,
+            });
           } catch (err) {
-            console.warn("Firestore sync delayed or error on setDoc:", err);
+            if (isPermissionDeniedError(err)) {
+              handleFirestoreError(err, OperationType.UPDATE, path);
+            }
+            throw err;
           }
 
-          const itemName = cleanUpdates.nombre || cleanUpdates.numCandado || cleanUpdates.serialRadio || cleanUpdates.codigo || "";
+          const itemName =
+            cleanUpdates.nombre || cleanUpdates.numCandado || cleanUpdates.serialRadio || cleanUpdates.codigo || "";
           const friendlyName = getModuleFriendlyName(coll);
           showAppToast({
             title: "Base de datos actualizada",
@@ -2635,7 +2174,11 @@ export default function App() {
             setPendingDirectoryTarget(null);
           }
         }}
-        title={pendingDirectoryTarget?.title ? `Acceso a Base de Datos – ${pendingDirectoryTarget.title}` : "Acceso a Base de Datos"}
+        title={
+          pendingDirectoryTarget?.title
+            ? `Acceso a Base de Datos – ${pendingDirectoryTarget.title}`
+            : "Acceso a Base de Datos"
+        }
         description={
           pendingDirectoryTarget?.title
             ? `Ingrese la clave de acceso para gestionar la base de datos de ${pendingDirectoryTarget.title.toLowerCase()}.`
@@ -2646,15 +2189,16 @@ export default function App() {
         masterPin={masterConfig.claveBaseDatos || "VALQUIRIA"}
         icon={<Check className="w-4 h-4 text-green-500 stroke-[2.5]" />}
       />
+
       {/* Residual Database Modal */}
       {isResidualOpen && (
         <ResidualView
-          dirColaboradores={effectiveDirColaboradores.filter(r => r.isDeleted)}
-          dirContratistas={effectiveDirContratistas.filter(r => r.isDeleted)}
-          dirExtras={effectiveDirExtras.filter(r => r.isDeleted)}
-          dirVirdCard={effectiveDirVirdCard.filter(r => r.isDeleted)}
-          dirRadios={effectiveDirRadios.filter(r => r.isDeleted)}
-          dirCandados={effectiveDirCandados.filter(r => r.isDeleted)}
+          dirColaboradores={dirColaboradores.filter((r) => r.isDeleted)}
+          dirContratistas={dirContratistas.filter((r) => r.isDeleted)}
+          dirExtras={dirExtras.filter((r) => r.isDeleted)}
+          dirVirdCard={dirVirdCard.filter((r) => r.isDeleted)}
+          dirRadios={dirRadios.filter((r) => r.isDeleted)}
+          dirCandados={dirCandados.filter((r) => r.isDeleted)}
           onRestore={restoreDirectoryItem}
           onPermanentDelete={permanentDeleteDirectoryItem}
           onClose={() => setIsResidualOpen(false)}
